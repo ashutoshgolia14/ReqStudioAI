@@ -5,14 +5,15 @@ AI-enabled Systems Engineering Platform. This repository starts the Core Platfor
 ## Architecture baselines
 - [Architecture Plan v0.1](docs/architecture/ReqStudio_Architecture_Plan_v0.1.md)
 - [Technical Architecture v1.0](docs/architecture/ReqStudio_Technical_Architecture_v1.0.md)
-- [Core Platform Foundation v0.1](docs/implementation/CORE_PLATFORM_FOUNDATION_v0.1.md)
+- [Core Platform Foundation v0.2](docs/implementation/CORE_PLATFORM_FOUNDATION_v0.2.md)
 - [Identity, Access and Local Startup v0.1](docs/implementation/IDENTITY_ACCESS_LOCAL_STARTUP_v0.1.md)
+- [Core Platform Foundation v0.1 — historical](docs/implementation/CORE_PLATFORM_FOUNDATION_v0.1.md)
 
 ## Stack
 React + TypeScript + Vite; Python + FastAPI; PostgreSQL; Redis; Keycloak; MinIO; Docker Compose.
 
 ## One-click local startup
-Prerequisite: Docker Desktop (Windows/macOS) or Docker Engine with Docker Compose v2 (Linux).
+Prerequisite: Docker Desktop on Windows/macOS or Docker Engine with Docker Compose v2 on Linux.
 - **Windows:** double-click start-reqstudio.bat.
 - **macOS/Linux:** run ./start-reqstudio.sh.
 - **Stop:** double-click stop-reqstudio.bat or run ./stop-reqstudio.sh.
