@@ -9,22 +9,19 @@ test("workspace shell loads and displays live platform data", async ({ page }) =
   await expect(page.getByText("modular-monolith", { exact: true })).toBeVisible();
 });
 
-test("frontend reverse proxy exposes platform, readiness and protected identity APIs", async ({ request }) => {
+test("platform, readiness, protected identity and OIDC discovery endpoints work", async ({ request }) => {
   const platform = await request.get("/api/v1/platform/info");
   expect(platform.ok()).toBeTruthy();
-  expect(await platform.json()).toMatchObject({
-    name: "ReqStudio",
-    api_version: "v1",
-    architecture: "modular-monolith",
-  });
+  expect(await platform.json()).toMatchObject({ name: "ReqStudio", api_version: "v1", architecture: "modular-monolith" });
 
   const readiness = await request.get("/api/v1/health/ready");
   expect(readiness.ok()).toBeTruthy();
-  expect(await readiness.json()).toMatchObject({
-    status: "ready",
-    checks: { database: "ok", redis: "ok" },
-  });
+  expect(await readiness.json()).toMatchObject({ status: "ready", checks: { database: "ok", redis: "ok" } });
 
   const identity = await request.get("/api/v1/auth/me");
   expect(identity.status()).toBe(401);
+
+  const discovery = await request.get("http://127.0.0.1:8081/realms/reqstudio/.well-known/openid-configuration");
+  expect(discovery.ok()).toBeTruthy();
+  expect(await discovery.json()).toMatchObject({ issuer: "http://localhost:8081/realms/reqstudio" });
 });
