@@ -1,0 +1,39 @@
+{
+  "realm":"reqstudio",
+  "enabled":true,
+  "displayName":"ReqStudio Local Identity",
+  "sslRequired":"none",
+  "registrationAllowed":false,
+  "loginWithEmailAllowed":true,
+  "roles":{"realm":[
+    {"name":"platform_admin"},
+    {"name":"org_admin"},
+    {"name":"project_admin"},
+    {"name":"engineer"},
+    {"name":"viewer"}
+  ]},
+  "clients":[{
+    "clientId":"reqstudio-web",
+    "name":"ReqStudio Web",
+    "enabled":true,
+    "protocol":"openid-connect",
+    "publicClient":true,
+    "standardFlowEnabled":true,
+    "implicitFlowEnabled":false,
+    "directAccessGrantsEnabled":false,
+    "serviceAccountsEnabled":false,
+    "redirectUris":["http://localhost:8080/*","http://localhost:5173/*"],
+    "webOrigins":["http://localhost:8080","http://localhost:5173"],
+    "attributes":{
+      "pkce.code.challenge.method":"S256",
+      "post.logout.redirect.uris":"http://localhost:8080##http://localhost:5173"
+    },
+    "protocolMappers":[{
+      "name":"ReqStudio group membership",
+      "protocol":"openid-connect",
+      "protocolMapper":"oidc-group-membership-mapper",
+      "consentRequired":false,
+      "config":{"full.path":"true","claim.name":"groups","access.token.claim":"true","id.token.claim":"false","userinfo.token.claim":"true"}
+    }]
+  }]
+}
