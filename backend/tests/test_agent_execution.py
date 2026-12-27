@@ -158,7 +158,16 @@ def test_orchestrator_runs_independent_agents_and_merges_results(tmp_path):
     agents = {(agent.id, agent.version): agent for agent in composition["agents"]}
     invoker = FakeAgentInvoker()
     succeeded = []
-    context = AgentExecutionContext(uuid4(), uuid4(), uuid4(), "owner")
+    context = AgentExecutionContext(
+        uuid4(),
+        uuid4(),
+        uuid4(),
+        "owner",
+        {
+            (agent.id, agent.version): registry.read_agent_instructions(agent.id, agent.version)
+            for agent in composition["agents"]
+        },
+    )
 
     result = DAGOrchestrator(max_parallel_nodes=2).execute(
         workflow=workflow,
