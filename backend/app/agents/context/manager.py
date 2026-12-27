@@ -81,7 +81,7 @@ class ContextManager:
             query=query, limit=policy.max_items)
         items, provenance = [], []
         for source_id, source in sorted(self._sources.items()):
-            if authorization.allowed_source_ids and source_id not in authorization.allowed_source_ids:
+            if source_id not in authorization.allowed_source_ids:
                 continue
             result = source.retrieve(request, authorization)
             if len(items) + len(result.items) > policy.max_items:
