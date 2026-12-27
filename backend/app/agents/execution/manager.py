@@ -209,7 +209,8 @@ class ExecutionManager:
             if run.cancel_requested:
                 self._finish_cancelled(db, run)
             else:
-                run.status, run.result_data = "completed", {"work_items": outcomes}
+                run.status = "completed"
+                run.result_data = (outcomes[0]["result"] if len(outcomes) == 1 else {"work_items": outcomes})
                 run.completed_at = datetime.now(timezone.utc)
                 db.commit()
         except InterruptedError:

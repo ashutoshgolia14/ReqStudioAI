@@ -20,6 +20,9 @@ class AgentExecutionNodeOut(BaseModel):
 
     node_id: str
     node_type: str
+    work_item_id: str
+    context_snapshot_id: UUID | None
+    context_content_hash: str | None
     agent_id: str | None
     agent_version: str | None
     status: Literal["pending", "running", "succeeded", "failed", "skipped", "cancelled"]
