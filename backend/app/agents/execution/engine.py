@@ -36,6 +36,7 @@ class AgentExecutionContext:
     project_id: UUID
     requested_by_subject: str
     instruction_assets: dict[tuple[str, str], str] = field(default_factory=dict)
+    context_snapshot: Any | None = None
 
 
 NodeStarted = Callable[[str, dict[str, Any]], None]
@@ -96,6 +97,16 @@ class DAGOrchestrator:
                     "input": input_data,
                     "upstream": {parent: results[parent] for parent in predecessors[node_id]},
                     "config": node_config(nodes[node_id]),
+                    "context_snapshot": ({
+                        "snapshot_id": str(context.context_snapshot.snapshot_id),
+                        "requirement_id": context.context_snapshot.requirement_id,
+                        "content_hash": context.context_snapshot.content_hash,
+                        "schema_version": context.context_snapshot.schema_version,
+                        "granted_scopes": list(context.context_snapshot.granted_scopes),
+                        "created_at": context.context_snapshot.created_at.isoformat(),
+                        "payload": context.context_snapshot.payload,
+                        "provenance": context.context_snapshot.provenance,
+                    } if context.context_snapshot else None),
                 }
                 inputs[node_id] = node_input
                 on_node_started(node_id, node_input)

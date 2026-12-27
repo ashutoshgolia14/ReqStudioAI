@@ -121,7 +121,7 @@ class AgentExecutionRun(Base):
 class AgentExecutionNodeRun(Base):
     __tablename__ = "agent_execution_node_runs"
     __table_args__ = (
-        UniqueConstraint("run_id", "node_id", name="uq_agent_execution_node_run"),
+        UniqueConstraint("run_id", "work_item_id", "node_id", name="uq_agent_execution_node_work_item"),
         CheckConstraint(
             "status IN ('pending', 'running', 'succeeded', 'failed', 'skipped', 'cancelled')",
             name="ck_agent_execution_node_status",
@@ -135,6 +135,9 @@ class AgentExecutionNodeRun(Base):
     node_type: Mapped[str] = mapped_column(String(40), nullable=False)
     agent_id: Mapped[str | None] = mapped_column(String(200))
     agent_version: Mapped[str | None] = mapped_column(String(64))
+    work_item_id: Mapped[str] = mapped_column(String(200), nullable=False, default="__single__")
+    context_snapshot_id: Mapped[UUID | None] = mapped_column(ForeignKey("agent_context_snapshots.id", ondelete="RESTRICT"))
+    context_content_hash: Mapped[str | None] = mapped_column(String(64))
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
     input_data: Mapped[dict | None] = mapped_column(JSON)
     result_data: Mapped[dict | None] = mapped_column(JSON)
@@ -142,4 +145,27 @@ class AgentExecutionNodeRun(Base):
     attempt: Mapped[int] = mapped_column(nullable=False, default=1)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class AgentContextSnapshot(Base):
+    __tablename__ = "agent_context_snapshots"
+    __table_args__ = (
+        UniqueConstraint("run_id", "requirement_id", name="uq_context_snapshot_run_requirement"),
+        Index("ix_context_snapshots_project_run", "project_id", "run_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    run_id: Mapped[UUID] = mapped_column(ForeignKey("agent_execution_runs.id", ondelete="CASCADE"), nullable=False)
+    organization_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False)
+    project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id", ondelete="RESTRICT"), nullable=False)
+    requirement_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    parent_snapshot_id: Mapped[UUID | None] = mapped_column(ForeignKey("agent_context_snapshots.id", ondelete="RESTRICT"))
+    policy_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    policy_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    schema_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    granted_scopes: Mapped[list] = mapped_column(JSON, nullable=False)
+    payload_json: Mapped[str] = mapped_column(String, nullable=False)
+    provenance_json: Mapped[str] = mapped_column(String, nullable=False)
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)

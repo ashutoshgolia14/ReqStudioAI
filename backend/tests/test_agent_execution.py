@@ -291,3 +291,62 @@ def test_cancel_queued_execution_prevents_agent_invocation(tmp_path, execution_d
 
     assert run.status == "cancelled"
     assert invoker.invoked == []
+
+
+def test_requirement_work_item_fanout_shares_persisted_snapshot(tmp_path, execution_db):
+    db, org, project = execution_db
+    root = tmp_path / "catalogue"
+    _catalogue(root)
+    task_file = root / "tasks" / "quality" / "task.yaml"
+    task_file.write_text(task_file.read_text(encoding="utf-8") + """
+execution_policy:
+  work_items:
+    enabled: true
+    input_key: requirements
+    id_key: requirement_id
+    max_items: 5
+  context:
+    policy_id: reqstudio.context.requirement
+    version: 1.0.0
+    scopes: [requirement]
+""", encoding="utf-8")
+    manager = ExecutionManager(CatalogueRegistry(root), DAGOrchestrator(max_parallel_nodes=2))
+    run = manager.create_run(
+        db, organization_id=org.id, project_id=project.id, requested_by_subject="owner",
+        service_pack_id="reqstudio.service_pack.automotive", service_pack_version="1.0.0",
+        task_id="reqstudio.task.quality", task_version="1.0.0",
+        input_data={"requirements": [
+            {"requirement_id": "REQ-10", "text": "The system shall detect obstacles."},
+            {"requirement_id": "REQ-11", "text": "The system shall warn the driver."},
+        ]},
+    )
+
+    class SnapshotAwareInvoker(FakeAgentInvoker):
+        def __init__(self):
+            super().__init__()
+            self.received = []
+
+        def invoke(self, agent, node_input, context):
+            snapshot = context.context_snapshot
+            self.received.append((
+                snapshot.requirement_id, snapshot.snapshot_id, snapshot.content_hash,
+                snapshot.payload["scopes"]["requirement"][0]["content"],
+            ))
+            return {"agent_id": agent.id, "snapshot_id": str(snapshot.snapshot_id)}
+
+    invoker = SnapshotAwareInvoker()
+    manager.execute_run(db, run.id, invoker)
+    db.refresh(run)
+
+    assert run.status == "completed"
+    assert {x[0] for x in invoker.received} == {"REQ-10", "REQ-11"}
+    assert len({x[1] for x in invoker.received if x[0] == "REQ-10"}) == 1
+    assert len({x[1] for x in invoker.received if x[0] == "REQ-11"}) == 1
+    assert len({x[1] for x in invoker.received}) == 2
+    assert len({x[2] for x in invoker.received if x[0] == "REQ-10"}) == 1
+    rows = db.scalars(select(AgentExecutionNodeRun).where(
+        AgentExecutionNodeRun.run_id == run.id)).all()
+    assert len(rows) == 8
+    assert len({row.context_snapshot_id for row in rows}) == 2
+    assert all(row.context_content_hash for row in rows)
+    assert len(run.result_data["work_items"]) == 2
