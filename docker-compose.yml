@@ -53,6 +53,7 @@ services:
       REDIS_URL: redis://redis:6379/0
       AGENT_CATALOGUE_PATH: /app/config/catalogue
       AGENT_MAX_PARALLEL_NODES: 4
+      AI_MODEL_PROFILES_PATH: /app/config/ai/model_profiles.yaml
       APP_CORS_ORIGINS: http://localhost:8080,http://localhost:5173
       KEYCLOAK_ISSUER: http://localhost:8081/realms/reqstudio
       KEYCLOAK_JWKS_URL: http://keycloak:8080/realms/reqstudio/protocol/openid-connect/certs
@@ -78,6 +79,9 @@ services:
       REDIS_URL: redis://redis:6379/0
       AGENT_CATALOGUE_PATH: /app/config/catalogue
       AGENT_MAX_PARALLEL_NODES: 4
+      AI_MODEL_PROFILES_PATH: /app/config/ai/model_profiles.yaml
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      REQSTUDIO_AI_API_BASE: ${REQSTUDIO_AI_API_BASE:-}
     depends_on:
       postgres: {condition: service_healthy}
       redis: {condition: service_healthy}
