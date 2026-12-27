@@ -132,15 +132,17 @@ Retry only when policy permits and the operation is safe/idempotent. Record atte
 - Published definitions require controlled publication permissions and version history.
 - Standards content is referenced and licensed appropriately. A process mapping does not itself establish certification or compliance.
 
-## 11. Configuration and interface boundaries
+## 11. Configuration-first composition and interface boundaries
 
-Core Configuration resolves platform, organization, project and service-pack/task execution configuration. It may select active Service Pack/version, applicable standards/editions, Process Areas, Task/workflow/Agent versions, model preferences, quality thresholds, human gates, context scope and execution limits.
+The complete Service Pack → Process Area → Task → Workflow → Agent relationship shall be declarative and defined through version-controlled YAML catalogue files. Core code provides generic loading, schema validation, registries, compatibility checks, exact-version resolution and execution orchestration. It shall not hardcode industry-specific packs, process areas, tasks, workflows, agent combinations or their mappings.
 
-Configuration cannot grant permissions beyond Core authorization or bypass integrity constraints. Secrets remain in deployment/secret management.
+Definitions reference reusable components by stable ID and exact version. A Service Pack composes Process Area versions; Process Areas reference Task versions; Tasks reference Workflow versions; Workflows reference independent Agent versions. The same Process Area, Task, Workflow or Agent may be reused by multiple compatible parent definitions. Published Service Packs pin exact component versions.
 
-The initial modular monolith uses typed in-process interfaces among registries, orchestrator, runtime, context and execution manager. REST APIs may be exposed for administration, integration and user-triggered execution.
+Catalogue YAML is distinct from organization/project runtime configuration. Core Configuration resolves approved organization/project overrides and execution profiles through PostgreSQL-backed configuration, limited to explicitly declared safe fields. Deployment configuration and secrets remain separate. Configuration cannot grant permissions, bypass validation or weaken tenant isolation.
 
-Logical operations include publishing/deprecating definitions, resolving compatible packages, validating Task inputs/workflows, starting Task execution, reading status/results, pausing/resuming/cancelling, submitting human decisions, retrying eligible nodes and retrieving execution evidence.
+The initial modular monolith uses typed in-process interfaces among the generic registries, orchestrator, runtime, context and execution manager. REST APIs may be exposed for administration, integration and user-triggered execution. Registry contracts, file layout, schemas, validation and resolution are defined in RS-AI-02 — AI Agent Configuration and Registry Design v0.1.
+
+Logical operations include loading/validating catalogue packages, publishing/deprecating definitions, resolving exact compatible compositions, validating Task inputs/workflows, starting Task execution, reading status/results, pausing/resuming/cancelling, submitting human decisions, retrying eligible nodes and retrieving execution evidence.
 
 Engineering Service APIs remain the only route for domain artifact mutation.
 
@@ -186,10 +188,12 @@ Definition/version records are catalogue data. Execution entities are runtime da
 | AI-D08 | Version pinning | Record exact resolved definition/configuration versions |
 | AI-D09 | Engineering data mutation | Only through owning Engineering Service APIs |
 | AI-D10 | Initial deployment | Modular monolith with typed in-process interfaces |
+| AI-D11 | Hierarchy composition | YAML-driven Service Pack/Process Area/Task/Workflow/Agent definitions; generic code only |
+| AI-D12 | Reuse and references | Shared stable IDs with exact-version references; no copied component definitions |
 
 ## 15. Status and change control
 
-This is a draft architecture proposal. It does not claim that registries or runtime components are already implemented. Following review, it may be frozen as a controlled baseline. Changes must be versioned and assessed for impact on Engineering Services.
+This is a draft architecture proposal. Configuration and registry details are expanded in RS-AI-02 — AI Agent Configuration and Registry Design v0.1. It does not claim that registries or runtime components are already implemented. Following review, it may be frozen as a controlled baseline. Changes must be versioned and assessed for impact on Engineering Services.
 
 ---
 
