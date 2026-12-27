@@ -1,0 +1,12 @@
+schema_version: "1.0"
+default_profile: "local-openai-compatible"
+profiles:
+  local-openai-compatible:
+    # Replace the model ID and set referenced environment variables per deployment.
+    model: "openai/gpt-4o-mini"
+    api_key_env: "OPENAI_API_KEY"
+    api_base_env: "REQSTUDIO_AI_API_BASE"
+    timeout_seconds: 60
+    max_output_tokens: 4000
+    temperature: 0.0
+    json_mode: true
