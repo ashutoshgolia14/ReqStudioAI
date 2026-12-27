@@ -84,6 +84,11 @@ class CatalogueRegistry:
             raise CatalogueValidationError(
                 f"{source}: unresolved {kind} reference {reference.id}@{reference.version}"
             )
+        if record.definition.status != "published":
+            raise CatalogueValidationError(
+                f"{source}: {kind} reference {reference.id}@{reference.version} "
+                f"is {record.definition.status}, expected published"
+            )
         return record
 
     @classmethod
@@ -93,23 +98,27 @@ class CatalogueRegistry:
         for record in definitions["service_pack"].values():
             pack = record.definition
             assert isinstance(pack, ServicePackDefinition)
-            for reference in pack.process_areas:
-                cls._require_ref(definitions, "process_area", reference, pack.id)
+            if pack.status == "published":
+                for reference in pack.process_areas:
+                    cls._require_ref(definitions, "process_area", reference, pack.id)
         for record in definitions["process_area"].values():
             area = record.definition
             assert isinstance(area, ProcessAreaDefinition)
-            for reference in area.tasks:
-                cls._require_ref(definitions, "task", reference, area.id)
+            if area.status == "published":
+                for reference in area.tasks:
+                    cls._require_ref(definitions, "task", reference, area.id)
         for record in definitions["task"].values():
             task = record.definition
             assert isinstance(task, TaskDefinition)
-            cls._require_ref(definitions, "workflow", task.workflow, task.id)
+            if task.status == "published":
+                cls._require_ref(definitions, "workflow", task.workflow, task.id)
         for record in definitions["workflow"].values():
             workflow = record.definition
             assert isinstance(workflow, WorkflowDefinition)
-            for node in workflow.nodes:
-                if node.agent_ref is not None:
-                    cls._require_ref(definitions, "agent", node.agent_ref, workflow.id)
+            if workflow.status == "published":
+                for node in workflow.nodes:
+                    if node.agent_ref is not None:
+                        cls._require_ref(definitions, "agent", node.agent_ref, workflow.id)
 
     def get(self, kind: str, definition_id: str, version: str) -> DefinitionBase:
         try:
