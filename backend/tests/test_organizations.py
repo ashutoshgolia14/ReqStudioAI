@@ -93,7 +93,7 @@ def test_org_member_cannot_create_project(client):
     assert response.status_code == 403
 
 
-def test_admin_cannot_assign_another_admin(client):
+def test_admin_cannot_assign_or_modify_another_admin(client):
     org = client.post("/api/v1/organizations", json={"name": "Acme", "slug": "acme"}).json()
     client.post(
         f"/api/v1/organizations/{org['id']}/members",
@@ -101,11 +101,17 @@ def test_admin_cannot_assign_another_admin(client):
     )
     client.current_subject["subject"] = "user-admin"
 
-    response = client.post(
+    assign = client.post(
         f"/api/v1/organizations/{org['id']}/members",
         json={"user_subject": "user-escalated", "role": "admin"},
     )
-    assert response.status_code == 403
+    assert assign.status_code == 403
+
+    modify = client.post(
+        f"/api/v1/organizations/{org['id']}/members",
+        json={"user_subject": "user-owner", "role": "viewer"},
+    )
+    assert modify.status_code == 403
 
 
 def test_project_membership_requires_organization_membership(client):
@@ -118,6 +124,24 @@ def test_project_membership_requires_organization_membership(client):
     response = client.post(
         f"/api/v1/organizations/{org['id']}/projects/{project['id']}/members",
         json={"user_subject": "outsider", "role": "engineer"},
+    )
+    assert response.status_code == 422
+
+
+def test_organization_viewer_cannot_receive_engineering_role(client):
+    org = client.post("/api/v1/organizations", json={"name": "Acme", "slug": "acme"}).json()
+    project = client.post(
+        f"/api/v1/organizations/{org['id']}/projects",
+        json={"name": "Radar", "key": "radar"},
+    ).json()
+    client.post(
+        f"/api/v1/organizations/{org['id']}/members",
+        json={"user_subject": "org-viewer", "role": "viewer"},
+    )
+
+    response = client.post(
+        f"/api/v1/organizations/{org['id']}/projects/{project['id']}/members",
+        json={"user_subject": "org-viewer", "role": "engineer"},
     )
     assert response.status_code == 422
 

@@ -91,8 +91,8 @@ def upsert_organization_member(
             OrganizationMembership.user_subject == payload.user_subject,
         )
     )
-    if membership is not None and membership.role == "owner" and actor_role != "owner":
-        raise HTTPException(status_code=403, detail="Only an organization owner can change an owner membership")
+    if membership is not None and membership.role in {"owner", "admin"} and actor_role != "owner":
+        raise HTTPException(status_code=403, detail="Only an organization owner can change owner/admin memberships")
     if membership is None:
         membership = OrganizationMembership(
             organization_id=organization_id, user_subject=payload.user_subject, role=payload.role
@@ -123,7 +123,10 @@ def list_projects(organization_id: UUID, user: CurrentUser, db: Session = Depend
         )
         .order_by(Project.name)
     ).all()
-    return [{**ProjectOut.model_validate(project).model_dump(), "role": role} for project, role in rows]
+    return [
+        {**ProjectOut.model_validate(project).model_dump(), "role": "viewer" if org_role == "viewer" else role}
+        for project, role in rows
+    ]
 
 
 @router.post("/{organization_id}/projects", response_model=ProjectOut, status_code=201, summary="Create a project")
@@ -187,6 +190,8 @@ def upsert_project_member(
     )
     if target_org_role is None:
         raise HTTPException(status_code=422, detail="Project members must first belong to the organization")
+    if target_org_role == "viewer" and payload.role != "viewer":
+        raise HTTPException(status_code=422, detail="Organization viewers cannot receive elevated project roles")
     if payload.role in {"project_owner", "project_manager"} and actor_role not in {"org_admin", "project_owner"}:
         raise HTTPException(status_code=403, detail="Only an organization admin or project owner can assign manager roles")
 
@@ -196,8 +201,8 @@ def upsert_project_member(
             ProjectMembership.user_subject == payload.user_subject,
         )
     )
-    if membership is not None and membership.role == "project_owner" and actor_role not in {"org_admin", "project_owner"}:
-        raise HTTPException(status_code=403, detail="Only an organization admin or project owner can change an owner membership")
+    if membership is not None and membership.role in {"project_owner", "project_manager"} and actor_role not in {"org_admin", "project_owner"}:
+        raise HTTPException(status_code=403, detail="Only an organization admin or project owner can change manager memberships")
     if membership is None:
         membership = ProjectMembership(
             project_id=project_id, user_subject=payload.user_subject, role=payload.role

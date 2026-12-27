@@ -22,7 +22,6 @@ def require_organization_role(
 ) -> str:
     role = organization_role(db, user, organization_id)
     if role is None:
-        # Avoid disclosing whether another tenant's organization exists.
         raise HTTPException(status_code=404, detail="Organization not found")
     if allowed_roles is not None and role not in allowed_roles:
         raise HTTPException(status_code=403, detail="Organization permission denied")
@@ -48,14 +47,16 @@ def require_project_role(
     if org_role in {"owner", "admin"}:
         effective_role = "org_admin"
     else:
-        effective_role = db.scalar(
+        project_role = db.scalar(
             select(ProjectMembership.role).where(
                 ProjectMembership.project_id == project_id,
                 ProjectMembership.user_subject == user.subject,
             )
         )
-        if effective_role is None:
+        if project_role is None:
             raise HTTPException(status_code=404, detail="Project not found")
+        # Organization-level viewer restrictions cannot be elevated by a project role.
+        effective_role = "viewer" if org_role == "viewer" else project_role
 
     if allowed_roles is not None and effective_role not in allowed_roles and effective_role != "org_admin":
         raise HTTPException(status_code=403, detail="Project permission denied")

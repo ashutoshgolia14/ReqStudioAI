@@ -29,7 +29,7 @@ All primary identifiers are UUIDs. Organization-owned projects and memberships u
 - `owner`: full organization administration, including role assignment.
 - `admin`: manage organization members and projects; cannot grant or modify owner/admin memberships.
 - `member`: organization membership; project access requires an explicit project membership.
-- `viewer`: organization membership; project access requires an explicit project membership and should remain read-only in service APIs.
+- `viewer`: organization membership; project access requires an explicit project membership and is capped at read-only regardless of any stale project role.
 
 ### Project roles
 
@@ -52,7 +52,8 @@ The role names are persisted as strings with database check constraints. This ke
 5. Project access for non-admin organization members requires a project membership.
 6. Only an organization owner can grant or modify organization owner/admin roles.
 7. Only an organization admin or project owner can assign project-owner/project-manager roles.
-8. Frontend visibility is not an authorization boundary; backend APIs enforce every access decision.
+8. Organization-level viewer restrictions cap project access at viewer.
+9. Frontend visibility is not an authorization boundary; backend APIs enforce every access decision.
 
 ## 5. API surface introduced
 
