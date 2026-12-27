@@ -118,7 +118,11 @@ class FakeAgentInvoker:
         self.invoked.append(agent.id)
         if agent.id == self.fail_agent:
             raise RuntimeError("simulated Agent failure")
-        return {"agent_id": agent.id, "received_input": node_input["input"]}
+        return {
+            "agent_id": agent.id,
+            "instructions": context.instruction_assets[(agent.id, agent.version)],
+            "received_input": node_input["input"],
+        }
 
 
 @pytest.fixture()
@@ -202,15 +206,20 @@ def test_execution_manager_persists_manifest_and_node_evidence(tmp_path, executi
         select(AgentExecutionNodeRun).where(AgentExecutionNodeRun.run_id == run.id)
     ).all()) == 4
 
-    manager.execute_run(db, run.id, FakeAgentInvoker())
+    invoker = FakeAgentInvoker()
+    manager.execute_run(db, run.id, invoker)
     db.refresh(run)
 
     assert run.status == "completed"
     assert run.result_data["merged"]
-    invocation_count = 2
-    manager.execute_run(db, run.id, FakeAgentInvoker())
+    assert all(
+        result["instructions"] in {"Assess clarity.", "Assess traceability."}
+        for result in run.result_data["merged"].values()
+    )
+    manager.execute_run(db, run.id, invoker)
     db.refresh(run)
     assert run.status == "completed"
+    assert len(invoker.invoked) == 2
     node_runs = db.scalars(
         select(AgentExecutionNodeRun).where(AgentExecutionNodeRun.run_id == run.id)
     ).all()
