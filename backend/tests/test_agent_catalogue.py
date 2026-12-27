@@ -89,7 +89,7 @@ kind: service_pack
 id: reqstudio.service_pack.invalid
 name: Invalid
 version: 1.0.0
-status: draft
+status: published
 publisher: reqstudio
 domain: test
 process_areas:
