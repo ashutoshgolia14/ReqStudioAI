@@ -24,7 +24,9 @@ class ExecutionDefinitionError(ValueError):
 
 
 class ExecutionManager:
-    def __init__(self, registry: CatalogueRegistry, orchestrator: DAGOrchestrator):
+    def __init__(
+        self, registry: CatalogueRegistry | None, orchestrator: DAGOrchestrator
+    ):
         self.registry = registry
         self.orchestrator = orchestrator
 
@@ -41,6 +43,8 @@ class ExecutionManager:
         task_version: str,
         input_data: dict[str, Any],
     ) -> AgentExecutionRun:
+        if self.registry is None:
+            raise RuntimeError("Catalogue registry is required to create an execution run")
         composition = self.registry.resolve_service_pack(service_pack_id, service_pack_version)
         task = next(
             (
