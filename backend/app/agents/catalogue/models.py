@@ -13,7 +13,7 @@ class DefinitionBase(BaseModel):
     schema_version: str = Field(min_length=1)
     id: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9._-]{2,199}$")
     name: str = Field(min_length=1, max_length=200)
-    version: str = Field(pattern=r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$")
+    version: str = Field(pattern=r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$")
     status: Literal["draft", "published", "deprecated"]
     publisher: str = Field(min_length=1, max_length=100)
     description: str | None = None
@@ -23,7 +23,7 @@ class VersionReference(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     id: str = Field(min_length=3)
-    version: str = Field(pattern=r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$")
+    version: str = Field(pattern=r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$")
     required: bool = True
 
 
