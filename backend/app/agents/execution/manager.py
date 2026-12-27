@@ -58,7 +58,14 @@ class ExecutionManager:
         if not isinstance(workflow, WorkflowDefinition):
             raise ExecutionDefinitionError("Resolved Task workflow has an invalid definition type")
 
-        agents: list[AgentDefinition] = composition["agents"]
+        required_agent_refs = {
+            (node.agent_ref.id, node.agent_ref.version)
+            for node in workflow.nodes if node.agent_ref is not None
+        }
+        agents: list[AgentDefinition] = [
+            agent for agent in composition["agents"]
+            if (agent.id, agent.version) in required_agent_refs
+        ]
         definitions = {
             "service_pack": composition["service_pack"].model_dump(mode="json"),
             "process_areas": [item.model_dump(mode="json") for item in composition["process_areas"]],
@@ -204,8 +211,18 @@ class ExecutionManager:
                     AgentExecutionNodeRun.status == "pending",
                 )
             ).all()
+            running = db.scalars(
+                select(AgentExecutionNodeRun).where(
+                    AgentExecutionNodeRun.run_id == run.id,
+                    AgentExecutionNodeRun.status == "running",
+                )
+            ).all()
             for node_run in pending:
                 node_run.status = "skipped"
+                node_run.completed_at = datetime.now(timezone.utc)
+            for node_run in running:
+                node_run.status = "failed"
+                node_run.error_message = f"{type(exc).__name__}: {exc}"[:4000]
                 node_run.completed_at = datetime.now(timezone.utc)
             run.status = "failed"
             run.error_message = f"{type(exc).__name__}: {exc}"[:4000]

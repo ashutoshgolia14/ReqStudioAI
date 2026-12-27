@@ -8,7 +8,6 @@ from sqlalchemy.orm import Session
 
 from app.agents.dependencies import get_catalogue_registry
 from app.agents.catalogue.registry import CatalogueRegistry
-from app.agents.execution.celery_app import celery_app
 from app.agents.execution.manager import ExecutionDefinitionError, ExecutionManager
 from app.agents.execution.engine import DAGOrchestrator
 from app.agents.execution.schemas import (
@@ -18,6 +17,7 @@ from app.agents.execution.schemas import (
     AgentExecutionRunOut,
 )
 from app.agents.execution.tasks import execute_agent_run
+from datetime import datetime, timezone
 from app.core.authorization import require_project_role
 from app.core.config import get_settings
 from app.core.security import CurrentUser
@@ -83,8 +83,17 @@ def create_agent_execution(
     except Exception as exc:  # noqa: BLE001 - preserve a visible dispatch failure
         run.status = "failed"
         run.error_message = f"Celery dispatch failed: {type(exc).__name__}: {exc}"[:4000]
-        from datetime import datetime, timezone
         run.completed_at = datetime.now(timezone.utc)
+        pending = db.scalars(
+            select(AgentExecutionNodeRun).where(
+                AgentExecutionNodeRun.run_id == run.id,
+                AgentExecutionNodeRun.status == "pending",
+            )
+        ).all()
+        for node in pending:
+            node.status = "skipped"
+            node.error_message = "Celery dispatch failed"
+            node.completed_at = run.completed_at
         db.commit()
         db.refresh(run)
     return run
@@ -118,4 +127,4 @@ def cancel_agent_execution(
 ):
     require_project_role(db, user, organization_id, project_id, EXECUTION_ROLES)
     run = _get_scoped_run(db, organization_id, project_id, run_id)
-    return _manager(get_catalogue_registry()).request_cancel(db, run)
+    return ExecutionManager.request_cancel(db, run)

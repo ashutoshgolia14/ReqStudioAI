@@ -73,7 +73,12 @@ class CatalogueRegistry:
                 )
             if isinstance(definition, AgentDefinition):
                 resolve_asset_path(path, self.catalogue_root, definition.instructions.asset)
-            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            digest_builder = hashlib.sha256(path.read_bytes())
+            if isinstance(definition, AgentDefinition):
+                asset_path = resolve_asset_path(path, self.catalogue_root, definition.instructions.asset)
+                digest_builder.update(definition.instructions.asset.encode("utf-8"))
+                digest_builder.update(asset_path.read_bytes())
+            digest = digest_builder.hexdigest()
             candidate[kind][key] = RegisteredDefinition(definition, path, digest)
         self._validate_references(candidate)
         # Swap only after every file and reference validates: reload is atomic.

@@ -38,7 +38,7 @@ Stores tenant/project scope, requesting user, Service Pack/Task/Workflow identit
 
 Stores one row per workflow node and run: node/type, optional Agent identity/version, state, input/result, error, attempt and timestamps. The unique key (run_id, node_id) prevents duplicate node evidence within one run.
 
-The immutable manifest includes serialized Service Pack, Process Area, Task, Workflow and Agent definitions, content hashes and a schema version. This makes an execution independent of later catalogue reloads.
+The immutable manifest includes serialized Service Pack, Process Area, Task, Workflow and only the Agents referenced by that Task's Workflow, plus content hashes and a schema version. Agent hashes include both the definition file and its referenced instruction asset. This makes an execution independent of later catalogue reloads.
 
 ## 5. Lifecycle
 
