@@ -92,10 +92,18 @@ class ExecutionManager:
                 for item in agents
             },
         }
+        instruction_assets = {
+            f"{agent.id}@{agent.version}": {
+                "path": agent.instructions.asset,
+                "content": self.registry.read_agent_instructions(agent.id, agent.version),
+            }
+            for agent in agents
+        }
         manifest = {
             "manifest_schema_version": "1.0",
             "resolved_at": datetime.now(timezone.utc).isoformat(),
             "definitions": definitions,
+            "instruction_assets": instruction_assets,
             "component_hashes": component_hashes,
         }
         run = AgentExecutionRun(
@@ -156,6 +164,11 @@ class ExecutionManager:
             organization_id=run.organization_id,
             project_id=run.project_id,
             requested_by_subject=run.requested_by_subject,
+            instruction_assets={
+                (agent_id, version): asset["content"]
+                for key, asset in run.resolved_manifest.get("instruction_assets", {}).items()
+                for agent_id, version in [key.rsplit("@", 1)]
+            },
         )
 
         def node_started(node_id: str, node_input: dict[str, Any]) -> None:

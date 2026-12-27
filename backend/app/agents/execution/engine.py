@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Callable, Protocol
 from uuid import UUID
 
@@ -35,6 +35,7 @@ class AgentExecutionContext:
     organization_id: UUID
     project_id: UUID
     requested_by_subject: str
+    instruction_assets: dict[tuple[str, str], str] = field(default_factory=dict)
 
 
 NodeStarted = Callable[[str, dict[str, Any]], None]

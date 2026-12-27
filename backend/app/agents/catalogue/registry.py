@@ -191,3 +191,14 @@ class CatalogueRegistry:
 
     def content_hash(self, kind: str, definition_id: str, version: str) -> str:
         return self._definitions[kind][(definition_id, version)].content_hash
+
+    def read_agent_instructions(self, definition_id: str, version: str) -> str:
+        record = self._definitions["agent"][(definition_id, version)]
+        if not isinstance(record.definition, AgentDefinition):
+            raise CatalogueValidationError(
+                f"definition is not an Agent: {definition_id}@{version}"
+            )
+        asset_path = resolve_asset_path(
+            record.source_file, self.catalogue_root, record.definition.instructions.asset
+        )
+        return asset_path.read_text(encoding="utf-8")

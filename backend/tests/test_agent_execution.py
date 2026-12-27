@@ -195,6 +195,9 @@ def test_execution_manager_persists_manifest_and_node_evidence(tmp_path, executi
     assert run.status == "queued"
     assert run.resolved_manifest["definitions"]["workflow"]["id"] == "reqstudio.workflow.quality"
     assert run.resolved_manifest["component_hashes"]["agents"]
+    assert run.resolved_manifest["instruction_assets"][
+        "reqstudio.agent.requirements.clarity@1.0.0"
+    ]["content"] == "Assess clarity."
     assert len(db.scalars(
         select(AgentExecutionNodeRun).where(AgentExecutionNodeRun.run_id == run.id)
     ).all()) == 4
@@ -204,6 +207,10 @@ def test_execution_manager_persists_manifest_and_node_evidence(tmp_path, executi
 
     assert run.status == "completed"
     assert run.result_data["merged"]
+    invocation_count = 2
+    manager.execute_run(db, run.id, FakeAgentInvoker())
+    db.refresh(run)
+    assert run.status == "completed"
     node_runs = db.scalars(
         select(AgentExecutionNodeRun).where(AgentExecutionNodeRun.run_id == run.id)
     ).all()

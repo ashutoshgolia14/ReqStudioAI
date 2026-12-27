@@ -38,7 +38,7 @@ Stores tenant/project scope, requesting user, Service Pack/Task/Workflow identit
 
 Stores one row per workflow node and run: node/type, optional Agent identity/version, state, input/result, error, attempt and timestamps. The unique key (run_id, node_id) prevents duplicate node evidence within one run.
 
-The immutable manifest includes serialized Service Pack, Process Area, Task, Workflow and only the Agents referenced by that Task's Workflow, plus content hashes and a schema version. Agent hashes include both the definition file and its referenced instruction asset. This makes an execution independent of later catalogue reloads.
+The immutable manifest includes serialized Service Pack, Process Area, Task, Workflow and only the Agents referenced by that Task's Workflow, plus content hashes and a schema version. Agent hashes include both the definition file and its referenced instruction asset; the instruction asset text itself is copied into the manifest. This makes an execution independent of later catalogue reloads or file changes.
 
 ## 5. Lifecycle
 
@@ -83,9 +83,11 @@ Included:
 
 Not included:
 - Real model/provider calls or LangGraph runtime.
+- Input/output schema validation against schema references (the current execution API accepts JSON input and enforces JSON-object node outputs only).
+- Project-level Service Pack activation/entitlement checks, pending Core Configuration and Platform Management implementation.
 - Human-gate resume, timeout supervisor, retries, distributed per-node Celery tasks.
 - Engineering Service result mutation, domain-specific validation or approval.
-- Transactional outbox and production-grade worker heartbeat/recovery.
+- Transactional outbox and production-grade worker heartbeat/recovery (a worker crash after the run enters running can require operational recovery).
 
 ## 11. Proposed decisions
 
