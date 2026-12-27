@@ -1,5 +1,6 @@
 """Tenant/project-scoped APIs for starting and observing Agent executions."""
 
+from datetime import datetime, timezone
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -8,16 +9,14 @@ from sqlalchemy.orm import Session
 
 from app.agents.dependencies import get_catalogue_registry
 from app.agents.catalogue.registry import CatalogueRegistry
-from app.agents.execution.manager import ExecutionDefinitionError, ExecutionManager
+from app.agents.execution.manager import ExecutionManager
 from app.agents.execution.engine import DAGOrchestrator
 from app.agents.execution.schemas import (
     AgentExecutionCreate,
     AgentExecutionDetailOut,
-    AgentExecutionNodeOut,
     AgentExecutionRunOut,
 )
 from app.agents.execution.tasks import execute_agent_run
-from datetime import datetime, timezone
 from app.core.authorization import require_project_role
 from app.core.config import get_settings
 from app.core.security import CurrentUser
