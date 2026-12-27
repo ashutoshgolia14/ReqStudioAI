@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import json
 from dataclasses import dataclass
 from typing import Any, Callable, Protocol
 from uuid import UUID
@@ -123,6 +124,8 @@ class DAGOrchestrator:
                         value = future.result()
                         if not isinstance(value, dict):
                             raise TypeError("workflow node output must be a JSON object")
+                        # Normalize and validate before persisting or passing to downstream nodes.
+                        value = json.loads(json.dumps(value, allow_nan=False))
                         wave_results[node_id] = value
                         on_node_succeeded(node_id, value)
                     except Exception as exc:  # noqa: BLE001 - node failure is persisted by caller

@@ -173,6 +173,7 @@ class ExecutionManager:
             db.commit()
 
         def node_failed(node_id: str, message: str) -> None:
+            db.rollback()
             node_run = self._get_node_run(db, run.id, node_id)
             node_run.status = "failed"
             node_run.error_message = message
@@ -208,6 +209,7 @@ class ExecutionManager:
             db.refresh(run)
             self._finish_cancelled(db, run)
         except Exception as exc:  # noqa: BLE001 - persist workflow failure evidence
+            db.rollback()
             db.refresh(run)
             pending = db.scalars(
                 select(AgentExecutionNodeRun).where(
