@@ -2,6 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.auth import router as auth_router
+from app.api.agent_executions import router as agent_executions_router
 from app.api.health import router as health_router
 from app.api.organizations import router as organizations_router
 from app.api.platform import router as platform_router
@@ -25,6 +26,7 @@ app.include_router(health_router, prefix=settings.app_api_prefix)
 app.include_router(platform_router, prefix=settings.app_api_prefix)
 app.include_router(auth_router, prefix=settings.app_api_prefix)
 app.include_router(organizations_router, prefix=settings.app_api_prefix)
+app.include_router(agent_executions_router, prefix=settings.app_api_prefix)
 
 
 @app.get("/", include_in_schema=False)

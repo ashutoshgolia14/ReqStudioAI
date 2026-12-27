@@ -1,4 +1,5 @@
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -13,6 +14,8 @@ class Settings(BaseSettings):
     app_cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:5173"])
     database_url: str = "postgresql+psycopg://reqstudio:reqstudio_dev_only@localhost:5432/reqstudio"
     redis_url: str = "redis://localhost:6379/0"
+    agent_catalogue_path: str = str(Path(__file__).resolve().parents[3] / "config" / "catalogue")
+    agent_max_parallel_nodes: int = Field(default=4, ge=1, le=32)
     keycloak_issuer: str = "http://localhost:8081/realms/reqstudio"
     keycloak_jwks_url: str = "http://localhost:8081/realms/reqstudio/protocol/openid-connect/certs"
     keycloak_client_id: str = "reqstudio-web"

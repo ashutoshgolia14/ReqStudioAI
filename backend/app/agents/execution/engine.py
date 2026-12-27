@@ -124,19 +124,19 @@ class DAGOrchestrator:
                         if not isinstance(value, dict):
                             raise TypeError("workflow node output must be a JSON object")
                         wave_results[node_id] = value
+                        on_node_succeeded(node_id, value)
                     except Exception as exc:  # noqa: BLE001 - node failure is persisted by caller
                         failures.append((node_id, exc))
+                        on_node_failed(node_id, f"{type(exc).__name__}: {exc}"[:4000])
+
+            for node_id, value in wave_results.items():
+                results[node_id] = value
+                pending.remove(node_id)
 
             if failures:
                 node_id, error = failures[0]
                 message = f"{type(error).__name__}: {error}"[:4000]
-                on_node_failed(node_id, message)
                 raise RuntimeError(f"Workflow node '{node_id}' failed: {message}") from error
-
-            for node_id in ready:
-                results[node_id] = wave_results[node_id]
-                on_node_succeeded(node_id, wave_results[node_id])
-                pending.remove(node_id)
 
         terminal_nodes = sorted(node_id for node_id, targets in successors.items() if not targets)
         if len(terminal_nodes) == 1:
