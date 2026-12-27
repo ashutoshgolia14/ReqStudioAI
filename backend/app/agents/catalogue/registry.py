@@ -50,6 +50,11 @@ class CatalogueRegistry:
         files = sorted([*self.catalogue_root.rglob("*.yaml"), *self.catalogue_root.rglob("*.yml")])
         for path in files:
             raw = load_yaml(path)
+            schema_version = raw.get("schema_version")
+            if schema_version != "1.0":
+                raise CatalogueValidationError(
+                    f"{path}: unsupported schema_version {schema_version!r}; expected '1.0'"
+                )
             kind = raw.get("kind")
             model = DEFINITION_MODELS.get(kind)
             if model is None:

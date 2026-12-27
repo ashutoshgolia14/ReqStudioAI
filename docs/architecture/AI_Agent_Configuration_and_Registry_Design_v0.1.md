@@ -213,10 +213,8 @@ entry_node: "parallel_quality_checks"
 nodes:
   - id: "parallel_quality_checks"
     type: parallel
-    branches:
-      - "clarity"
-      - "traceability"
-      - "consistency"
+    config:
+      mode: fan_out
 
   - id: "clarity"
     type: agent
@@ -243,18 +241,18 @@ nodes:
       version: "1.0.0"
 
 edges:
-  - from: "parallel_quality_checks"
-    to: "clarity"
-  - from: "parallel_quality_checks"
-    to: "traceability"
-  - from: "parallel_quality_checks"
-    to: "consistency"
-  - from: "clarity"
-    to: "consolidate"
-  - from: "traceability"
-    to: "consolidate"
-  - from: "consistency"
-    to: "consolidate"
+  - source: "parallel_quality_checks"
+    target: "clarity"
+  - source: "parallel_quality_checks"
+    target: "traceability"
+  - source: "parallel_quality_checks"
+    target: "consistency"
+  - source: "clarity"
+    target: "consolidate"
+  - source: "traceability"
+    target: "consolidate"
+  - source: "consistency"
+    target: "consolidate"
 ```
 
 The final workflow schema shall define unambiguous fan-in semantics and typed branch outputs. The simplified example above illustrates references only.
