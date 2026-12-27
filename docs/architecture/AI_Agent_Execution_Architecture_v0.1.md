@@ -66,9 +66,9 @@ Supported patterns include:
 3. Conditional execution — validated results determine the next branch.
 4. Fan-out/fan-in — specialist Agents execute in parallel and a consolidator combines results.
 5. Human-in-the-loop — execution pauses for review/approval.
-6. Bounded iterative refinement — an explicitly limited loop runs until acceptance or iteration limit.
+6. Bounded iterative refinement — a future explicit loop construct may run until acceptance or its configured iteration limit; arbitrary graph cycles are prohibited.
 
-Workflow graphs are validated for reachability, termination, invalid cycles and typed input/output compatibility before publication. Iteration is permitted only through bounded constructs.
+Workflow graphs are validated for reachability, termination, invalid cycles and typed input/output compatibility before publication. Arbitrary graph cycles are prohibited; bounded iteration requires a dedicated explicit loop construct.
 
 ### Example: Requirement Quality Assessment
 

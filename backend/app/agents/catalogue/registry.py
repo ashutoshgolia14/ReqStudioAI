@@ -56,6 +56,8 @@ class CatalogueRegistry:
                     f"{path}: unsupported schema_version {schema_version!r}; expected '1.0'"
                 )
             kind = raw.get("kind")
+            if not isinstance(kind, str):
+                raise CatalogueValidationError(f"{path}: definition kind must be a string")
             model = DEFINITION_MODELS.get(kind)
             if model is None:
                 raise CatalogueValidationError(f"{path}: unsupported or missing definition kind: {kind}")
@@ -139,6 +141,10 @@ class CatalogueRegistry:
     def resolve_service_pack(self, definition_id: str, version: str) -> dict[str, Any]:
         pack = self.get("service_pack", definition_id, version)
         assert isinstance(pack, ServicePackDefinition)
+        if pack.status != "published":
+            raise CatalogueValidationError(
+                f"Service Pack {definition_id}@{version} is {pack.status}; only published packs can resolve"
+            )
         process_areas: list[ProcessAreaDefinition] = []
         tasks: list[TaskDefinition] = []
         workflows: list[WorkflowDefinition] = []
