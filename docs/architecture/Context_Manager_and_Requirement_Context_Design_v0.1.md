@@ -94,7 +94,7 @@ For a collection, the execution model is:
 
 Requirement-level execution must not be implemented as two independent full passes (one for simple Agents and another for LangGraph Agents). Both Agent types participate in the same work-item workflow and reuse the same snapshot.
 
-The current DAG scheduler supports a configured DAG for one Task input but does not yet provide a requirement collection/map execution primitive. A bounded, configuration-defined work-item fan-out capability is therefore required before this complete execution model is considered implemented.
+The execution manager now supports bounded, configuration-defined requirement work-item fan-out. Work items are currently processed sequentially; the configured DAG may still run independent nodes in parallel within each work item. Each work item receives one persisted immutable snapshot shared by all its Agents.
 
 ## 6. Snapshot contract
 
@@ -232,7 +232,7 @@ It does not yet provide:
 - controlled Agent context-expansion tools;
 - LangGraph execution.
 
-This document defines the target architecture and staged implementation. These capabilities must not be described as implemented until their corresponding increments are delivered and verified.
+Implementation status (2026-12-28): Increment 1 and the initial Increment 2 implementation are present in the feature branch. Increment 2 currently uses requirement data supplied in Task input through the `task_input` source. It does not yet retrieve authoritative requirement revisions or relationships from Req Man. CI has passed for the initial implementation, but the worker-readiness and migration downgrade/upgrade checks are being added as Increment 2.1 hardening. Related-requirement and project scopes are explicitly rejected until their authoritative providers are implemented. This document remains Draft; implementation presence and CI success do not constitute architecture freeze or end-to-end provider validation.
 
 ---
 

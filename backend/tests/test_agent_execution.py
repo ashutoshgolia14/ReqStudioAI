@@ -350,3 +350,33 @@ execution_policy:
     assert len({row.context_snapshot_id for row in rows}) == 2
     assert all(row.context_content_hash for row in rows)
     assert len(run.result_data["work_items"]) == 2
+
+
+def test_execution_rejects_unimplemented_context_scopes(tmp_path, execution_db):
+    db, org, project = execution_db
+    root = tmp_path / "catalogue"
+    _catalogue(root)
+    task_file = root / "tasks" / "quality" / "task.yaml"
+    task_file.write_text(task_file.read_text(encoding="utf-8") + """
+execution_policy:
+  context:
+    scopes: [requirement, related_requirements]
+""", encoding="utf-8")
+    manager = ExecutionManager(CatalogueRegistry(root), DAGOrchestrator(max_parallel_nodes=2))
+    run = manager.create_run(
+        db, organization_id=org.id, project_id=project.id, requested_by_subject="owner",
+        service_pack_id="reqstudio.service_pack.automotive", service_pack_version="1.0.0",
+        task_id="reqstudio.task.quality", task_version="1.0.0",
+        input_data={"requirement_id": "REQ-UNSUPPORTED"},
+    )
+    invoker = FakeAgentInvoker()
+
+    manager.execute_run(db, run.id, invoker)
+    db.refresh(run)
+
+    assert run.status == "failed"
+    assert "only the 'requirement' context scope" in run.error_message
+    assert invoker.invoked == []
+    rows = db.scalars(select(AgentExecutionNodeRun).where(
+        AgentExecutionNodeRun.run_id == run.id)).all()
+    assert {row.status for row in rows} == {"skipped"}

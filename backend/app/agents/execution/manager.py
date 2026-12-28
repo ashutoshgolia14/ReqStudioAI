@@ -155,7 +155,15 @@ class ExecutionManager:
                     raise InterruptedError("Execution cancellation requested")
                 item_id, requirement_id, item_input = work["work_item_id"], work["requirement_id"], work["input"]
                 policy_cfg = run.resolved_manifest.get("context_policy", {})
-                scopes = tuple(policy_cfg.get("scopes", ["requirement"]))
+                configured_scopes = policy_cfg.get("scopes", ["requirement"])
+                if (not isinstance(configured_scopes, (list, tuple))
+                        or not configured_scopes
+                        or any(scope != "requirement" for scope in configured_scopes)):
+                    raise ExecutionDefinitionError(
+                        "Increment 2 supports only the 'requirement' context scope; "
+                        "related-requirement and project scopes require authoritative providers"
+                    )
+                scopes = tuple(dict.fromkeys(configured_scopes))
                 auth = ExecutionAuthorization(
                     run_id=run.id, organization_id=run.organization_id, project_id=run.project_id,
                     subject=run.requested_by_subject, allowed_scopes=frozenset(scopes),
