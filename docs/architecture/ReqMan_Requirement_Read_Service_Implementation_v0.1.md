@@ -2,7 +2,7 @@
 
 **Artifact ID:** RS-RM-03  
 **Version:** 0.1  
-**Status:** Draft — Increment 3C implementation baseline  
+**Status:** Draft — Increment 3D hardening baseline  
 **Related:** RS-RM-01 Req Man Functional Specification v1.0; RS-RM-02 Req Man Domain Model and API Design v0.1; RS-AI-06 Req Man Context Provider Contract v0.1  
 **Target branch:** `feature/tenant-project-foundation`
 
@@ -69,8 +69,12 @@ Unit tests cover:
 - Missing requirement and revision failures.
 - Project membership enforcement.
 - Project-scoped identifier resolution.
+- Cross-tenant project/requirement mismatch rejection.
+- Explicit revision snapshot shape validation.
+- Provider rejection of mismatched requirement identity/identifier.
+- Invalid explicit revision reference rejection.
 
-The migration is expected to be checked through the existing CI downgrade/upgrade path. Live production data migration and end-to-end Agent execution against Req Man are not claimed by this increment.
+The migration is checked through the existing CI downgrade/upgrade path. Increment 3D adds tenant-boundary checks at both the database reader and provider projection boundary, plus malformed revision snapshot and requirement identity tests. Live production data migration and end-to-end Agent execution against production Req Man data are not claimed.
 
 ## 7. Known limitations
 
