@@ -1,12 +1,12 @@
 """Create the initial Req Man requirement storage foundation.
 
-Revision ID: 0004_reqman_requirement_foundation
+Revision ID: 0004_reqman_foundation
 Revises: 0003_context_work_items
 """
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0004_reqman_requirement_foundation"
+revision = "0004_reqman_foundation"
 down_revision = "0003_context_work_items"
 branch_labels = None
 depends_on = None
