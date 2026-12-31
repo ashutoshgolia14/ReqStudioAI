@@ -171,3 +171,26 @@ def test_provider_sanitizes_unexpected_reader_errors():
         provider.retrieve(make_request(), make_auth())
 
     assert "SQL details" not in str(error.value)
+
+
+
+def test_provider_rejects_different_requirement_identity_even_within_same_project():
+    record = ReqManRecord(
+        requirement_id=uuid4(), primary_identifier="REQ-OTHER",
+        organization_id=ORG_ID, project_id=PROJECT_ID,
+        requirement_type="functional", source_type="internal", engineering_level="SYS",
+        text="Different requirement.", derived=False, terminal=False,
+        lifecycle_state="Draft", updated_at=datetime.now(timezone.utc),
+    )
+    provider = ReqManContextSource(FakeReqManReader(record=record))
+
+    with pytest.raises(ReqManContractViolation, match="different requirement identifier"):
+        provider.retrieve(make_request(), make_auth())
+
+
+def test_provider_rejects_invalid_explicit_revision_reference():
+    reader = FakeReqManReader(error=RequirementNotFound("not found"))
+    provider = ReqManContextSource(reader)
+
+    with pytest.raises(ReqManContractViolation, match="revision_ref must be a string"):
+        provider.retrieve(make_request(query={"revision_ref": 123}), make_auth())
