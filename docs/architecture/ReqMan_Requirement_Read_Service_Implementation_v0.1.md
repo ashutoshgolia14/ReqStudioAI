@@ -2,7 +2,7 @@
 
 **Artifact ID:** RS-RM-03  
 **Version:** 0.1  
-**Status:** Draft — Increment 3D hardening baseline  
+**Status:** Draft — Increment 3E requirement write foundation  
 **Related:** RS-RM-01 Req Man Functional Specification v1.0; RS-RM-02 Req Man Domain Model and API Design v0.1; RS-AI-06 Req Man Context Provider Contract v0.1  
 **Target branch:** `feature/tenant-project-foundation`
 
@@ -20,7 +20,7 @@ Included:
 - Concrete SQLAlchemy implementation of `ReqManContextReader`.
 
 Not included:
-- Requirement create/update REST APIs or UI.
+- Requirement UI, identifier aliases and temporary-to-permanent ID promotion.
 - Identifier aliases and temporary-to-permanent ID promotion.
 - Requirement lifecycle transition and acceptance commands.
 - OPL, relationship expansion, review assignment, findings and analysis persistence.
@@ -83,3 +83,43 @@ The migration is checked through the existing CI downgrade/upgrade path. Increme
 - Revision creation/acceptance is not implemented; only the immutable revision storage/read foundation exists.
 - OPL references currently return an empty tuple because OPL persistence is not implemented.
 - Req Man API endpoints and UI are not implemented.
+
+
+## 8. Requirement write foundation (Increment 3E)
+
+Increment 3E adds the first controlled requirement write path through the Req Man service boundary. It does not expose generic Core persistence operations.
+
+### 8.1 Commands and APIs
+
+Under `/organizations/{organization_id}/projects/{project_id}/requirements`:
+
+- `POST /`: create a Draft requirement. The caller supplies a project-unique primary identifier; the service assigns immutable UUID identity and version 1.
+- `GET /{requirement_id}`: read a requirement by immutable UUID.
+- `PATCH /{requirement_id}`: update current working content. The request must include an `If-Match` ETag matching the current integer version.
+- `POST /{requirement_id}/revisions`: explicitly capture an immutable snapshot of current working content. This operation also advances the working version using compare-and-swap.
+- `GET /{requirement_id}/revisions`: list immutable revisions in creation order.
+
+Write commands require project_owner, project_manager or engineer. Reads require project membership or organization owner/admin access. Tenant and project identifiers are validated against persisted project records; the service does not trust client-supplied organization/project fields inside the requirement payload.
+
+### 8.2 Concurrency and revision behaviour
+
+- Missing `If-Match` returns HTTP 428; malformed ETags return HTTP 400; stale versions return HTTP 409.
+- Working-content updates atomically compare the expected version and increment it.
+- Revision creation uses the same version compare-and-swap and commits the revision snapshot in the same database transaction.
+- Revision numbers are generated as `1.0`, `2.0`, etc. for the current initial revision scheme.
+- Revision snapshots are immutable by application command design; later working-content changes do not mutate prior snapshots.
+- New revisions are created in Draft state. Acceptance, approval and lifecycle transition commands are intentionally not implied by snapshot creation.
+
+### 8.3 Increment 3E verification
+
+The write-service tests cover requirement creation and stable UUID identity, working version increments, stale update rejection, immutable revision snapshot behaviour, revision creation concurrency checks and tenant/project-scoped reads.
+
+### 8.4 Remaining limitations
+
+- No identifier allocation/alias service, temporary-to-permanent promotion or configurable numbering rules.
+- No lifecycle transition, review/acceptance command or role-specific approval workflow.
+- No audit event/outbox integration; actor and timestamps are stored on requirement/revision records, but this is not a substitute for the planned Core audit service.
+- No requirement list/filter/search endpoint or UI.
+- No OPL, relationship, traceability, analysis or quality finding persistence.
+- Revision numbering is a simple major counter and needs a governed policy before broader use.
+- PostgreSQL concurrency and transaction behaviour must be exercised in CI/integration tests; SQLite unit tests alone do not establish production concurrency guarantees.
