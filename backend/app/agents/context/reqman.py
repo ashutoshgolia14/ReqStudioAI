@@ -51,7 +51,7 @@ class ReqManRecord(BaseModel):
 
     requirement_id: UUID
     primary_identifier: str = Field(min_length=1, max_length=200)
-    resolved_reference: str = Field(min_length=1, max_length=200)
+    resolved_reference: str | None = Field(default=None, max_length=200)
     organization_id: UUID
     project_id: UUID
     requirement_type: str = Field(min_length=1, max_length=100)
@@ -166,7 +166,7 @@ class ReqManContextSource:
             requested_requirement_uuid = None
         if requested_requirement_uuid is not None and record.requirement_id != requested_requirement_uuid:
             raise ReqManContractViolation("Req Man returned a different requirement identity")
-        if requested_requirement_uuid is None and record.resolved_reference != request.requirement_id:
+        if requested_requirement_uuid is None and (record.resolved_reference or record.primary_identifier) != request.requirement_id:
             raise ReqManContractViolation("Req Man did not resolve the requested identifier or alias")
 
         payload = {
