@@ -379,7 +379,7 @@ def test_lifecycle_policy_schema_rejects_duplicate_and_disabled_transitions():
     base = {
         "transitions": [
             {"from_state": "Draft", "to_state": "InReview",
-             "command": "submit", "roles": ["engineer"]},
+             "command": "submit", "roles": ["engineer"], "require_assigned_reviewer": True},
         ]
     }
     RequirementLifecyclePolicyUpsert.model_validate(base)
@@ -553,3 +553,25 @@ def test_obsolete_command_uses_policy_and_records_reason(db_scope):
     )
     assert len(events) == 1
     assert events[0].rationale.startswith("Superseded")
+
+
+
+def test_lifecycle_policy_rejects_semantically_unsafe_transitions():
+    from pydantic import ValidationError
+    from app.reqman.schemas import RequirementLifecyclePolicyUpsert
+
+    with pytest.raises(ValidationError, match="command semantics"):
+        RequirementLifecyclePolicyUpsert.model_validate({
+            "transitions": [
+                {"from_state": "Accepted", "to_state": "InReview",
+                 "command": "resubmit", "roles": ["engineer"],
+                 "require_assigned_reviewer": True}
+            ]
+        })
+    with pytest.raises(ValidationError, match="rationale"):
+        RequirementLifecyclePolicyUpsert.model_validate({
+            "transitions": [
+                {"from_state": "Draft", "to_state": "Obsolete",
+                 "command": "obsolete", "roles": ["project_manager"]}
+            ]
+        })
