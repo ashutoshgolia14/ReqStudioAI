@@ -200,19 +200,54 @@ Do not add a generic endpoint that accepts arbitrary target lifecycle state.
 
 ## 10. Implementation status
 
-### Increment 3H-A — policy and persistence foundation
+### Increment 3H-A — Policy and persistence foundation
 
-Initial foundation has been added on the feature branch:
+Implemented on the feature branch:
 
 - Project-scoped lifecycle policy persistence with policy ID/version and JSON policy payload.
 - Pydantic policy contracts for enabled states, transitions, command roles, reviewer roles, editability, self-review setting, and required preconditions.
-- Duplicate transition and disabled-state references are rejected by schema validation.
-- Requirement persistence now includes reviewer subject and active review revision reference.
+- Policy validation rejects duplicate transitions, disabled-state references, command/state mismatches, unassigned-reviewer submission, missing rejection/obsolescence rationale requirements, and transitions out of Obsolete.
+- Requirement persistence includes reviewer subject and active review revision reference.
 - Append-oriented lifecycle event and review decision tables are defined.
-- Project-scoped GET/PUT lifecycle-policy endpoints are available; policy updates require project_owner or project_manager.
-- Unit tests cover policy persistence and basic schema validation.
+- Project-scoped GET/PUT lifecycle-policy endpoints; policy updates require project_owner or project_manager.
+- Migration and unit tests cover persistence and schema validation.
 
-This is a persistence/configuration foundation only. Lifecycle transition commands, reviewer membership validation, review decision execution, and full API authorization tests are not yet implemented. CI verification for the exact current branch head is pending; this increment must not be treated as complete until CI passes.
+### Increment 3H-B — Lifecycle commands
+
+Implemented:
+
+- Reviewer assignment/clearing in policy-configured editable states, using If-Match compare-and-swap.
+- Reviewer target must be a project member whose role is included in the project's configured reviewer_roles.
+- Submit/resubmit resolves the configured transition, checks caller role and reviewer assignment, enforces self-review policy, creates an immutable InReview revision, binds it as the active review revision, advances the requirement version, and appends a lifecycle event in one transaction.
+- Accept/reject requires the exact active revision and current ETag, resolves the configured transition, enforces caller role and self-review policy, updates the revision and requirement, and appends both decision and lifecycle event atomically.
+- Reject requires a non-blank rationale. A revision can have only one final decision.
+- Obsolete resolves the configured transition and requires a rationale according to policy.
+- Requirement working-content edits, manual revision creation, and identifier promotion are restricted to configured editable states.
+- Lifecycle event and review decision query functions are available.
+
+### Increment 3H-C — API and authorization
+
+Implemented:
+
+- `PUT /{requirement_id}/reviewer`
+- `POST /{requirement_id}/submit-review`
+- `POST /{requirement_id}/review-decision`
+- `POST /{requirement_id}/obsolete`
+- `GET /{requirement_id}/lifecycle-events`
+- `GET /{requirement_id}/review-decisions`
+- State-changing endpoints require If-Match and return the updated ETag.
+- API authorization uses persisted project membership roles; org owners/admins retain the existing elevated project access.
+- Missing If-Match returns 428; malformed If-Match returns 400; stale versions return 409; authorization failures return 403.
+
+### Remaining verification and limitations
+
+- CI for the resulting exact commit is required before this increment is considered verified.
+- Tests currently exercise service-level lifecycle workflows and policy validation; dedicated API-level tests for all lifecycle endpoints and PostgreSQL concurrent-decision tests remain to be added.
+- Policy is stored in Req Man project policy persistence; Core Config Manager hierarchical resolution is not integrated.
+- Reviewer reassignment while InReview is not supported.
+- Lifecycle events/decisions are append-oriented by application command design; database-level update/delete prevention and Core audit/outbox integration are deferred.
+- The API returns the new review revision ID in the `X-ReqMan-Review-Revision` response header on submission.
+- No UI, notifications, bulk review, quorum, signatures, or AI lifecycle mutation is included.
 
 ## 11. Implementation increments
 
