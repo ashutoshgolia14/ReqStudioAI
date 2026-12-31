@@ -66,11 +66,15 @@ def create_requirement(db: Session, *, organization_id: UUID, project_id: UUID,
     ))
     if project is None:
         raise RequirementNotFoundError("Project not found")
+    identifier = values["primary_identifier"].strip()
+    requirement_text = values["text"].strip()
+    if not identifier or not requirement_text:
+        raise ValueError("Requirement identifier and text must not be blank")
     row = ReqManRequirement(
         organization_id=organization_id, project_id=project_id,
-        primary_identifier=values["primary_identifier"].strip(),
+        primary_identifier=identifier,
         requirement_type=values["requirement_type"], source_type=values["source_type"],
-        engineering_level=values["engineering_level"], text=values["text"].strip(),
+        engineering_level=values["engineering_level"], text=requirement_text,
         derived=values.get("derived", False), terminal=values.get("terminal", False),
         injection_level=values.get("injection_level"), rationale=values.get("rationale"),
         verification_criteria=values.get("verification_criteria"),
@@ -95,6 +99,16 @@ def update_requirement(db: Session, *, organization_id: UUID, project_id: UUID,
                        requirement_id: UUID, actor: str, expected_version: int,
                        values: dict) -> ReqManRequirement:
     changes = {key: value for key, value in values.items() if key in MUTABLE_FIELDS}
+    non_nullable = {
+        "requirement_type", "source_type", "engineering_level", "text",
+        "derived", "terminal", "extension_attributes",
+    }
+    if any(key in non_nullable and value is None for key, value in changes.items()):
+        raise ValueError("Non-nullable requirement fields cannot be set to null")
+    if "text" in changes:
+        changes["text"] = changes["text"].strip()
+        if not changes["text"]:
+            raise ValueError("Requirement text must not be blank")
     if not changes:
         raise ValueError("At least one mutable requirement field must be supplied")
     now = datetime.now(timezone.utc)
