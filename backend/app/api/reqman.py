@@ -13,12 +13,16 @@ from app.reqman.schemas import (
     RequirementIdentifierPolicyOut, RequirementIdentifierPolicyUpsert,
     RequirementLifecyclePolicyOut, RequirementLifecyclePolicyUpsert,
     RequirementOut, RequirementRevisionCreate, RequirementRevisionOut, RequirementUpdate,
+    RequirementReviewerAssignment, RequirementReviewDecisionCreate, RequirementObsoleteCommand,
+    RequirementLifecycleEventOut, RequirementReviewDecisionOut,
 )
 from app.reqman.service import (
     InvalidRevisionHistory, RequirementNotFoundError, RequirementVersionConflict,
     create_requirement, create_revision, get_requirement, list_identifiers, list_revisions,
     get_identifier_policy, get_lifecycle_policy, promote_requirement_identifier,
     set_identifier_policy, set_lifecycle_policy, update_requirement,
+    assign_requirement_reviewer, submit_requirement_for_review, decide_requirement_review,
+    obsolete_requirement, list_lifecycle_events, list_review_decisions,
 )
 
 router = APIRouter(
@@ -256,3 +260,130 @@ def promote_requirement_identifier_endpoint(
         raise _handle_service_error(exc) from exc
     response.headers["ETag"] = f'"{row.version}"'
     return row
+
+
+
+@router.put("/{requirement_id}/reviewer", response_model=RequirementOut)
+def assign_requirement_reviewer_endpoint(
+    organization_id: UUID, project_id: UUID, requirement_id: UUID,
+    payload: RequirementReviewerAssignment, response: Response, user: CurrentUser,
+    if_match: str | None = Header(default=None, alias="If-Match"),
+    db: Session = Depends(get_db),
+):
+    role = require_project_role(
+        db, user, organization_id, project_id, {"project_owner", "project_manager"}
+    )
+    expected = _expected_version(if_match)
+    try:
+        row = assign_requirement_reviewer(
+            db, organization_id=organization_id, project_id=project_id,
+            requirement_id=requirement_id, actor=user.subject, actor_role=role,
+            expected_version=expected, reviewer_subject=payload.reviewer_subject,
+        )
+    except Exception as exc:
+        raise _handle_service_error(exc) from exc
+    response.headers["ETag"] = f'"{row.version}"'
+    return row
+
+
+@router.post("/{requirement_id}/submit-review", response_model=RequirementOut,
+             status_code=status.HTTP_200_OK)
+def submit_requirement_for_review_endpoint(
+    organization_id: UUID, project_id: UUID, requirement_id: UUID,
+    response: Response, user: CurrentUser,
+    if_match: str | None = Header(default=None, alias="If-Match"),
+    db: Session = Depends(get_db),
+):
+    role = require_project_role(db, user, organization_id, project_id, WRITE_ROLES)
+    expected = _expected_version(if_match)
+    try:
+        row, revision = submit_requirement_for_review(
+            db, organization_id=organization_id, project_id=project_id,
+            requirement_id=requirement_id, actor=user.subject, actor_role=role,
+            expected_version=expected,
+        )
+    except Exception as exc:
+        raise _handle_service_error(exc) from exc
+    response.headers["ETag"] = f'"{row.version}"'
+    response.headers["X-ReqMan-Review-Revision"] = str(revision.id)
+    return row
+
+
+@router.post("/{requirement_id}/review-decision", response_model=RequirementOut)
+def decide_requirement_review_endpoint(
+    organization_id: UUID, project_id: UUID, requirement_id: UUID,
+    payload: RequirementReviewDecisionCreate, response: Response, user: CurrentUser,
+    if_match: str | None = Header(default=None, alias="If-Match"),
+    db: Session = Depends(get_db),
+):
+    role = require_project_role(
+        db, user, organization_id, project_id,
+        {"reviewer", "project_manager", "project_owner"},
+    )
+    expected = _expected_version(if_match)
+    try:
+        row = decide_requirement_review(
+            db, organization_id=organization_id, project_id=project_id,
+            requirement_id=requirement_id, actor=user.subject, actor_role=role,
+            expected_version=expected, revision_id=payload.revision_id,
+            decision=payload.decision, rationale=payload.rationale,
+        )
+    except Exception as exc:
+        raise _handle_service_error(exc) from exc
+    response.headers["ETag"] = f'"{row.version}"'
+    return row
+
+
+@router.post("/{requirement_id}/obsolete", response_model=RequirementOut)
+def obsolete_requirement_endpoint(
+    organization_id: UUID, project_id: UUID, requirement_id: UUID,
+    payload: RequirementObsoleteCommand, response: Response, user: CurrentUser,
+    if_match: str | None = Header(default=None, alias="If-Match"),
+    db: Session = Depends(get_db),
+):
+    role = require_project_role(
+        db, user, organization_id, project_id, {"project_owner", "project_manager"}
+    )
+    expected = _expected_version(if_match)
+    try:
+        row = obsolete_requirement(
+            db, organization_id=organization_id, project_id=project_id,
+            requirement_id=requirement_id, actor=user.subject, actor_role=role,
+            expected_version=expected, rationale=payload.rationale,
+        )
+    except Exception as exc:
+        raise _handle_service_error(exc) from exc
+    response.headers["ETag"] = f'"{row.version}"'
+    return row
+
+
+@router.get("/{requirement_id}/lifecycle-events",
+            response_model=list[RequirementLifecycleEventOut])
+def list_requirement_lifecycle_events_endpoint(
+    organization_id: UUID, project_id: UUID, requirement_id: UUID,
+    user: CurrentUser, db: Session = Depends(get_db),
+):
+    require_project_role(db, user, organization_id, project_id)
+    try:
+        return list_lifecycle_events(
+            db, organization_id=organization_id, project_id=project_id,
+            requirement_id=requirement_id,
+        )
+    except Exception as exc:
+        raise _handle_service_error(exc) from exc
+
+
+@router.get("/{requirement_id}/review-decisions",
+            response_model=list[RequirementReviewDecisionOut])
+def list_requirement_review_decisions_endpoint(
+    organization_id: UUID, project_id: UUID, requirement_id: UUID,
+    user: CurrentUser, db: Session = Depends(get_db),
+):
+    require_project_role(db, user, organization_id, project_id)
+    try:
+        return list_review_decisions(
+            db, organization_id=organization_id, project_id=project_id,
+            requirement_id=requirement_id,
+        )
+    except Exception as exc:
+        raise _handle_service_error(exc) from exc
