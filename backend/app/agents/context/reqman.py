@@ -220,3 +220,111 @@ class ReqManContextSource:
         },)
         return ContextSourceResult(items=(item,), source_version=self.contract_version,
                                    provenance=provenance)
+
+
+class SqlAlchemyReqManContextReader:
+    """Concrete Req Man application-service read port backed by Req Man-owned models."""
+
+    def __init__(self, db):
+        self._db = db
+
+    def read_requirement_context(
+        self, *, organization_id: UUID, project_id: UUID, subject: str,
+        requirement_ref: str, revision_ref: str | None, revision_selection: str,
+        include_opl_references: bool,
+    ) -> ReqManRecord:
+        from sqlalchemy import select
+        from app.models import (
+            OrganizationMembership, Project, ProjectMembership,
+            ReqManRequirement, ReqManRequirementRevision,
+        )
+
+        project = self._db.scalar(select(Project).where(
+            Project.id == project_id, Project.organization_id == organization_id
+        ))
+        org_role = self._db.scalar(select(OrganizationMembership.role).where(
+            OrganizationMembership.organization_id == organization_id,
+            OrganizationMembership.user_subject == subject,
+        ))
+        project_role = self._db.scalar(select(ProjectMembership.role).where(
+            ProjectMembership.project_id == project_id,
+            ProjectMembership.user_subject == subject,
+        ))
+        if project is None or org_role is None or (org_role not in {"owner", "admin"} and project_role is None):
+            raise RequirementAccessDenied("Requirement is not available in the authorized project")
+
+        query = select(ReqManRequirement).where(
+            ReqManRequirement.organization_id == organization_id,
+            ReqManRequirement.project_id == project_id,
+        )
+        try:
+            requirement_uuid = UUID(requirement_ref)
+        except (ValueError, TypeError):
+            requirement_uuid = None
+        if requirement_uuid is not None:
+            query = query.where(ReqManRequirement.id == requirement_uuid)
+        else:
+            query = query.where(ReqManRequirement.primary_identifier == requirement_ref)
+        requirement = self._db.scalar(query)
+        if requirement is None:
+            raise RequirementNotFound("Requirement was not found in the authorized project")
+
+        revision = None
+        if revision_ref is not None:
+            try:
+                revision_uuid = UUID(revision_ref)
+            except (ValueError, TypeError) as exc:
+                raise RequirementRevisionNotFound("Requested requirement revision was not found") from exc
+            revision = self._db.scalar(select(ReqManRequirementRevision).where(
+                ReqManRequirementRevision.id == revision_uuid,
+                ReqManRequirementRevision.requirement_id == requirement.id,
+            ))
+            if revision is None:
+                raise RequirementRevisionNotFound("Requested requirement revision was not found")
+            content = revision.content_snapshot
+        elif revision_selection == "current_working":
+            content = {
+                "requirement_type": requirement.requirement_type,
+                "source_type": requirement.source_type,
+                "engineering_level": requirement.engineering_level,
+                "text": requirement.text,
+                "derived": requirement.derived,
+                "terminal": requirement.terminal,
+                "injection_level": requirement.injection_level,
+                "lifecycle_state": requirement.lifecycle_state,
+                "rationale": requirement.rationale,
+                "verification_criteria": requirement.verification_criteria,
+                "verification_method": requirement.verification_method,
+                "verification_status": requirement.verification_status,
+                "quality_review_status": requirement.quality_review_status,
+                "extension_attributes": requirement.extension_attributes or {},
+            }
+        else:
+            raise ReqManContractViolation("Unsupported requirement revision selection")
+
+        return ReqManRecord(
+            requirement_id=requirement.id,
+            primary_identifier=requirement.primary_identifier,
+            organization_id=requirement.organization_id,
+            project_id=requirement.project_id,
+            requirement_type=content["requirement_type"],
+            source_type=content["source_type"],
+            engineering_level=content["engineering_level"],
+            text=content["text"],
+            derived=content["derived"],
+            terminal=content["terminal"],
+            injection_level=content.get("injection_level"),
+            lifecycle_state=content["lifecycle_state"],
+            rationale=content.get("rationale"),
+            verification_criteria=content.get("verification_criteria"),
+            verification_method=content.get("verification_method"),
+            verification_status=content.get("verification_status"),
+            quality_review_status=content.get("quality_review_status"),
+            extension_attributes=content.get("extension_attributes", {}),
+            revision_id=revision.id if revision else None,
+            revision_number=revision.revision_number if revision else None,
+            revision_state=revision.revision_state if revision else None,
+            content_etag=f'"{requirement.version}"' if revision is None else str(revision.id),
+            updated_at=requirement.updated_at,
+            related_opl_references=(),
+        )

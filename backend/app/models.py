@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
-    Boolean, CheckConstraint, DateTime, ForeignKey, Index, JSON, String,
+    Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, JSON, String, Text,
     UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column
@@ -169,3 +169,63 @@ class AgentContextSnapshot(Base):
     provenance_json: Mapped[str] = mapped_column(String, nullable=False)
     content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+
+class ReqManRequirement(Base):
+    """Req Man-owned current working requirement content and stable identity."""
+
+    __tablename__ = "reqman_requirements"
+    __table_args__ = (
+        UniqueConstraint("project_id", "primary_identifier", name="uq_reqman_requirement_project_identifier"),
+        CheckConstraint("length(trim(text)) > 0", name="ck_reqman_requirement_text_nonempty"),
+        CheckConstraint("version >= 1", name="ck_reqman_requirement_version_positive"),
+        Index("ix_reqman_requirements_project_state", "project_id", "lifecycle_state"),
+        Index("ix_reqman_requirements_project_level", "project_id", "engineering_level"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False)
+    project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id", ondelete="RESTRICT"), nullable=False)
+    primary_identifier: Mapped[str] = mapped_column(String(200), nullable=False)
+    requirement_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    source_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    engineering_level: Mapped[str] = mapped_column(String(100), nullable=False)
+    lifecycle_state: Mapped[str] = mapped_column(String(100), nullable=False, default="Draft")
+    terminal: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    injection_level: Mapped[str | None] = mapped_column(String(100))
+    derived: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    rationale: Mapped[str | None] = mapped_column(Text)
+    verification_criteria: Mapped[str | None] = mapped_column(Text)
+    verification_method: Mapped[str | None] = mapped_column(String(100))
+    verification_status: Mapped[str | None] = mapped_column(String(100))
+    quality_review_status: Mapped[str | None] = mapped_column(String(100))
+    extension_attributes: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    updated_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
+
+
+class ReqManRequirementRevision(Base):
+    """Immutable controlled snapshot; current working content remains on Requirement."""
+
+    __tablename__ = "reqman_requirement_revisions"
+    __table_args__ = (
+        UniqueConstraint("requirement_id", "revision_number", name="uq_reqman_revision_number"),
+        Index("ix_reqman_revisions_requirement_created", "requirement_id", "created_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    requirement_id: Mapped[UUID] = mapped_column(ForeignKey("reqman_requirements.id", ondelete="RESTRICT"), nullable=False)
+    revision_number: Mapped[str] = mapped_column(String(64), nullable=False)
+    content_snapshot: Mapped[dict] = mapped_column(JSON, nullable=False)
+    change_summary: Mapped[str | None] = mapped_column(Text)
+    revision_state: Mapped[str] = mapped_column(String(32), nullable=False)
+    source_revision_id: Mapped[UUID | None] = mapped_column(ForeignKey("reqman_requirement_revisions.id", ondelete="RESTRICT"))
+    created_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    accepted_by: Mapped[str | None] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
