@@ -327,3 +327,45 @@ def promote_requirement_identifier(db: Session, *, organization_id: UUID, projec
         db.rollback()
         raise
     return _scoped_requirement(db, organization_id, project_id, requirement_id)
+
+
+def get_lifecycle_policy(db: Session, *, organization_id: UUID, project_id: UUID):
+    return db.scalar(select(ReqManLifecyclePolicy).where(
+        ReqManLifecyclePolicy.organization_id == organization_id,
+        ReqManLifecyclePolicy.project_id == project_id,
+    ))
+
+
+def set_lifecycle_policy(db: Session, *, organization_id: UUID, project_id: UUID,
+                         actor: str, values: dict) -> ReqManLifecyclePolicy:
+    project = db.scalar(select(Project).where(
+        Project.id == project_id, Project.organization_id == organization_id
+    ))
+    if project is None:
+        raise RequirementNotFoundError("Project not found")
+    row = db.scalar(select(ReqManLifecyclePolicy).where(
+        ReqManLifecyclePolicy.organization_id == organization_id,
+        ReqManLifecyclePolicy.project_id == project_id,
+    ).with_for_update())
+    policy_data = {
+        "enabled_states": values["enabled_states"],
+        "transitions": values["transitions"],
+        "allow_self_review": values["allow_self_review"],
+        "editable_states": values["editable_states"],
+        "reviewer_roles": values["reviewer_roles"],
+    }
+    if row is None:
+        row = ReqManLifecyclePolicy(
+            organization_id=organization_id, project_id=project_id,
+            policy_id=values["policy_id"], policy_version=values["policy_version"],
+            policy_data=policy_data, updated_by=actor,
+        )
+        db.add(row)
+    else:
+        row.policy_id = values["policy_id"]
+        row.policy_version = values["policy_version"]
+        row.policy_data = policy_data
+        row.updated_by = actor
+    db.commit()
+    db.refresh(row)
+    return row
