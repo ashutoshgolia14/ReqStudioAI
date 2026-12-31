@@ -167,7 +167,7 @@ class ReqManContextSource:
         if requested_requirement_uuid is not None and record.requirement_id != requested_requirement_uuid:
             raise ReqManContractViolation("Req Man returned a different requirement identity")
         if requested_requirement_uuid is None and (record.resolved_reference or record.primary_identifier) != request.requirement_id:
-            raise ReqManContractViolation("Req Man did not resolve the requested identifier or alias")
+            raise ReqManContractViolation("Req Man returned a different requirement identifier or did not resolve the requested alias")
 
         payload = {
             "schema_version": "1.0",
