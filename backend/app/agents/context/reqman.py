@@ -244,7 +244,7 @@ class SqlAlchemyReqManContextReader:
         from sqlalchemy import select
         from app.models import (
             OrganizationMembership, Project, ProjectMembership,
-            ReqManRequirement, ReqManRequirementRevision,
+            ReqManRequirement, ReqManRequirementIdentifier, ReqManRequirementRevision,
         )
 
         project = self._db.scalar(select(Project).where(
@@ -278,7 +278,14 @@ class SqlAlchemyReqManContextReader:
         if requirement_uuid is not None:
             query = query.where(ReqManRequirement.id == requirement_uuid)
         else:
-            query = query.where(ReqManRequirement.primary_identifier == requirement_ref)
+            query = query.join(
+                ReqManRequirementIdentifier,
+                ReqManRequirementIdentifier.requirement_id == ReqManRequirement.id,
+            ).where(
+                ReqManRequirementIdentifier.project_id == project_id,
+                ReqManRequirementIdentifier.organization_id == organization_id,
+                ReqManRequirementIdentifier.identifier == requirement_ref,
+            )
         requirement = self._db.scalar(query)
         if requirement is None:
             raise RequirementNotFound("Requirement was not found in the authorized project")
