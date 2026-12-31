@@ -10,12 +10,12 @@ from app.core.security import CurrentUser
 from app.db import get_db
 from app.reqman.schemas import (
     RequirementCreate, RequirementIdentifierOut, RequirementIdentifierPromotion,
-    RequirementOut, RequirementRevisionCreate, RequirementRevisionOut, RequirementUpdate,
+    RequirementIdentifierPolicyOut, RequirementIdentifierPolicyUpsert,\n    RequirementOut, RequirementRevisionCreate, RequirementRevisionOut, RequirementUpdate,
 )
 from app.reqman.service import (
     InvalidRevisionHistory, RequirementNotFoundError, RequirementVersionConflict,
     create_requirement, create_revision, get_requirement, list_identifiers, list_revisions,
-    promote_requirement_identifier, update_requirement,
+    get_identifier_policy, promote_requirement_identifier, set_identifier_policy, update_requirement,
 )
 
 router = APIRouter(
@@ -70,7 +70,43 @@ def create_requirement_endpoint(
     return row
 
 
-@router.get("/{requirement_id}", response_model=RequirementOut)
+
+
+@router.get("/identifier-policy", response_model=RequirementIdentifierPolicyOut)
+def get_requirement_identifier_policy_endpoint(
+    organization_id: UUID, project_id: UUID, user: CurrentUser,
+    namespace: str = "requirement", db: Session = Depends(get_db),
+):
+    require_project_role(db, user, organization_id, project_id)
+    policy = get_identifier_policy(
+        db, organization_id=organization_id, project_id=project_id, namespace=namespace
+    )
+    if policy is None:
+        raise HTTPException(status_code=404, detail="Identifier allocation policy not configured")
+    return policy
+
+
+@router.put("/identifier-policy", response_model=RequirementIdentifierPolicyOut)
+def set_requirement_identifier_policy_endpoint(
+    organization_id: UUID, project_id: UUID, payload: RequirementIdentifierPolicyUpsert,
+    user: CurrentUser, db: Session = Depends(get_db),
+):
+    require_project_role(db, user, organization_id, project_id, {"project_owner", "project_manager"})
+    values = payload.model_dump()
+    for field in ("prefix", "suffix"):
+        if values[field] is not None and (not values[field].strip() or any(ord(c) < 32 for c in values[field])):
+            raise HTTPException(status_code=422, detail=f"{field} must be non-blank and contain no control characters")
+        if values[field] is not None:
+            values[field] = values[field].strip()
+    try:
+        return set_identifier_policy(
+            db, organization_id=organization_id, project_id=project_id,
+            actor=user.subject, values=values,
+        )
+    except Exception as exc:
+        raise _handle_service_error(exc) from exc
+
+\n@router.get("/{requirement_id}", response_model=RequirementOut)
 def get_requirement_endpoint(
     organization_id: UUID, project_id: UUID, requirement_id: UUID,
     response: Response, user: CurrentUser, db: Session = Depends(get_db),
