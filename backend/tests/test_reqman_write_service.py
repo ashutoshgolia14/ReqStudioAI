@@ -303,3 +303,62 @@ def test_generated_identifier_requires_enabled_policy(db_scope):
                 "text": "The system shall monitor its state.",
             },
         )
+
+
+def test_lifecycle_policy_is_project_scoped_and_persisted(db_scope):
+    from app.reqman.service import get_lifecycle_policy, set_lifecycle_policy
+
+    db, org, project = db_scope
+    values = {
+        "policy_id": "reqman.lifecycle.default",
+        "policy_version": "1.0",
+        "enabled_states": ["Draft", "InReview", "Accepted", "Rejected", "Obsolete"],
+        "transitions": [
+            {
+                "from_state": "Draft", "to_state": "InReview",
+                "command": "submit", "roles": ["engineer"],
+                "require_assigned_reviewer": True, "require_reason": False,
+            },
+            {
+                "from_state": "InReview", "to_state": "Accepted",
+                "command": "accept", "roles": ["reviewer"],
+                "require_assigned_reviewer": False, "require_reason": False,
+            },
+        ],
+        "allow_self_review": False,
+        "editable_states": ["Draft", "Rejected"],
+        "reviewer_roles": ["reviewer", "project_manager", "project_owner"],
+    }
+    policy = set_lifecycle_policy(
+        db, organization_id=org.id, project_id=project.id,
+        actor="manager", values=values,
+    )
+    fetched = get_lifecycle_policy(
+        db, organization_id=org.id, project_id=project.id
+    )
+    assert fetched.id == policy.id
+    assert fetched.policy_id == "reqman.lifecycle.default"
+    assert fetched.policy_data["allow_self_review"] is False
+    assert len(fetched.policy_data["transitions"]) == 2
+
+
+def test_lifecycle_policy_schema_rejects_duplicate_and_disabled_transitions():
+    from pydantic import ValidationError
+    from app.reqman.schemas import RequirementLifecyclePolicyUpsert
+
+    base = {
+        "transitions": [
+            {"from_state": "Draft", "to_state": "InReview",
+             "command": "submit", "roles": ["engineer"]},
+        ]
+    }
+    RequirementLifecyclePolicyUpsert.model_validate(base)
+    with pytest.raises(ValidationError):
+        RequirementLifecyclePolicyUpsert.model_validate({
+            **base,
+            "transitions": base["transitions"] * 2,
+        })
+    with pytest.raises(ValidationError):
+        RequirementLifecyclePolicyUpsert.model_validate({
+            **base, "enabled_states": ["Draft", "Rejected"],
+        })
