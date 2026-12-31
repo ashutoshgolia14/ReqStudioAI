@@ -253,7 +253,13 @@ class SqlAlchemyReqManContextReader:
         if project is None or org_role is None or (org_role not in {"owner", "admin"} and project_role is None):
             raise RequirementAccessDenied("Requirement is not available in the authorized project")
 
-        query = select(ReqManRequirement).where(
+        # Join against the project tenant as well as filtering the requirement row.
+        # This prevents a malformed/mismatched requirement.organization_id value
+        # from making a record visible across tenant boundaries.
+        query = select(ReqManRequirement).join(
+            Project, Project.id == ReqManRequirement.project_id
+        ).where(
+            Project.organization_id == organization_id,
             ReqManRequirement.organization_id == organization_id,
             ReqManRequirement.project_id == project_id,
         )
@@ -282,6 +288,12 @@ class SqlAlchemyReqManContextReader:
             if revision is None:
                 raise RequirementRevisionNotFound("Requested requirement revision was not found")
             content = revision.content_snapshot
+            required_fields = {
+                "requirement_type", "source_type", "engineering_level", "text",
+                "derived", "terminal", "lifecycle_state",
+            }
+            if not isinstance(content, dict) or not required_fields.issubset(content):
+                raise ReqManContractViolation("Req Man revision snapshot is incomplete or malformed")
         elif revision_selection == "current_working":
             content = {
                 "requirement_type": requirement.requirement_type,
