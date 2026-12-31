@@ -278,7 +278,7 @@ class SqlAlchemyReqManContextReader:
         if requirement_uuid is not None:
             query = query.where(ReqManRequirement.id == requirement_uuid)
         else:
-            query = query.join(
+            query = query.outerjoin(
                 ReqManRequirementIdentifier,
                 ReqManRequirementIdentifier.requirement_id == ReqManRequirement.id,
             ).where(
