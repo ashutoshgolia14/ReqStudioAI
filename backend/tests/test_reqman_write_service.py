@@ -142,3 +142,22 @@ def test_requirement_lookup_is_scoped_to_organization_and_project(db_scope):
         get_requirement(
             db, organization_id=org.id, project_id=uuid4(), requirement_id=row.id
         )
+
+
+
+def test_update_rejects_null_non_nullable_and_blank_requirement_text(db_scope):
+    db, org, project = db_scope
+    row = _create(db, org, project)
+
+    with pytest.raises(ValueError, match="cannot be set to null"):
+        update_requirement(
+            db, organization_id=org.id, project_id=project.id,
+            requirement_id=row.id, actor="engineer", expected_version=1,
+            values={"text": None},
+        )
+    with pytest.raises(ValueError, match="must not be blank"):
+        update_requirement(
+            db, organization_id=org.id, project_id=project.id,
+            requirement_id=row.id, actor="engineer", expected_version=1,
+            values={"text": "   "},
+        )
