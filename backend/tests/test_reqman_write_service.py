@@ -221,3 +221,85 @@ def test_promotion_rejects_stale_version_and_duplicate_project_identifier(db_sco
             permanent_identifier="SYS-REQ-1",
         )
     db.rollback()
+
+
+def test_configured_identifier_policy_generates_project_scoped_identifier(db_scope):
+    from app.reqman.service import set_identifier_policy, allocate_requirement_identifier
+    db, org, project = db_scope
+    policy = set_identifier_policy(
+        db, organization_id=org.id, project_id=project.id, actor="manager",
+        values={
+            "namespace": "requirement", "prefix": "SYS-REQ", "separator": "-",
+            "suffix": "", "start_at": 42, "padding_width": 5,
+            "identifier_type": "permanent", "enabled": True,
+        },
+    )
+    assert policy.namespace == "requirement"
+    identifier, identifier_type = allocate_requirement_identifier(
+        db, organization_id=org.id, project_id=project.id
+    )
+    assert identifier == "SYS-REQ-00042"
+    assert identifier_type == "permanent"
+    second, _ = allocate_requirement_identifier(
+        db, organization_id=org.id, project_id=project.id
+    )
+    assert second == "SYS-REQ-00043"
+
+
+def test_identifier_policy_namespaces_have_independent_sequences(db_scope):
+    from app.reqman.service import set_identifier_policy, allocate_requirement_identifier
+    db, org, project = db_scope
+    for namespace, prefix in (("requirement", "REQ"), ("interface", "IF")):
+        set_identifier_policy(
+            db, organization_id=org.id, project_id=project.id, actor="manager",
+            values={
+                "namespace": namespace, "prefix": prefix, "separator": "-",
+                "suffix": None, "start_at": 1, "padding_width": 3,
+                "identifier_type": "temporary", "enabled": True,
+            },
+        )
+    req, _ = allocate_requirement_identifier(db, organization_id=org.id, project_id=project.id)
+    interface, _ = allocate_requirement_identifier(
+        db, organization_id=org.id, project_id=project.id, namespace="interface"
+    )
+    assert req == "REQ-001"
+    assert interface == "IF-001"
+
+
+def test_generated_identifier_can_be_used_for_requirement_creation(db_scope):
+    from app.reqman.service import set_identifier_policy
+    db, org, project = db_scope
+    set_identifier_policy(
+        db, organization_id=org.id, project_id=project.id, actor="manager",
+        values={
+            "namespace": "requirement", "prefix": "TMP", "separator": "-",
+            "suffix": None, "start_at": 7, "padding_width": 3,
+            "identifier_type": "temporary", "enabled": True,
+        },
+    )
+    row = create_requirement(
+        db, organization_id=org.id, project_id=project.id, actor="engineer",
+        values={
+            "generate_identifier": True, "requirement_type": "functional",
+            "source_type": "internal", "engineering_level": "SYS",
+            "text": "The system shall monitor its state.",
+        },
+    )
+    assert row.primary_identifier == "TMP-007"
+    aliases = list_identifiers(
+        db, organization_id=org.id, project_id=project.id, requirement_id=row.id
+    )
+    assert aliases[0].identifier_type == "temporary"
+
+
+def test_generated_identifier_requires_enabled_policy(db_scope):
+    db, org, project = db_scope
+    with pytest.raises(ValueError, match="No enabled identifier allocation policy"):
+        create_requirement(
+            db, organization_id=org.id, project_id=project.id, actor="engineer",
+            values={
+                "generate_identifier": True, "requirement_type": "functional",
+                "source_type": "internal", "engineering_level": "SYS",
+                "text": "The system shall monitor its state.",
+            },
+        )
