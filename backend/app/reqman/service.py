@@ -246,6 +246,8 @@ def create_revision(db: Session, *, organization_id: UUID, project_id: UUID,
                     requirement_id: UUID, actor: str, expected_version: int,
                     change_summary: str):
     row = _scoped_requirement(db, organization_id, project_id, requirement_id)
+    if row.lifecycle_state not in _editable_states(db, organization_id, project_id):
+        raise ValueError("A revision can only be created from an editable lifecycle state")
     result = db.execute(update(ReqManRequirement).where(
         ReqManRequirement.id == requirement_id,
         ReqManRequirement.organization_id == organization_id,
@@ -306,6 +308,8 @@ def promote_requirement_identifier(db: Session, *, organization_id: UUID, projec
     if not identifier or len(identifier) > 200:
         raise ValueError("Permanent requirement identifier must be non-blank and <= 200 characters")
     row = _scoped_requirement(db, organization_id, project_id, requirement_id)
+    if row.lifecycle_state not in _editable_states(db, organization_id, project_id):
+        raise ValueError("Identifier promotion is only allowed in an editable lifecycle state")
     result = db.execute(update(ReqManRequirement).where(
         ReqManRequirement.id == requirement_id,
         ReqManRequirement.organization_id == organization_id,
@@ -436,12 +440,14 @@ def assign_requirement_reviewer(db: Session, *, organization_id: UUID, project_i
     editable = _editable_states(db, organization_id, project_id)
     if row.lifecycle_state not in editable:
         raise ValueError("Reviewer assignment can only change in an editable lifecycle state")
+    _, policy_data = _lifecycle_policy_data(db, organization_id, project_id)
+    eligible_roles = set(policy_data.get("reviewer_roles", []))
     if reviewer_subject:
         member = db.scalar(select(ProjectMembership).where(
             ProjectMembership.project_id == project_id,
             ProjectMembership.user_subject == reviewer_subject,
         ))
-        if member is None or member.role not in {"reviewer", "project_manager", "project_owner"}:
+        if member is None or member.role not in eligible_roles:
             raise ValueError("Assigned reviewer must be an eligible project member")
     result = db.execute(update(ReqManRequirement).where(
         ReqManRequirement.id == requirement_id,
