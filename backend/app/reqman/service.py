@@ -97,7 +97,7 @@ def create_requirement(db: Session, *, organization_id: UUID, project_id: UUID,
         project_id=project_id,
         requirement_id=row.id,
         identifier=identifier,
-        identifier_type=values.get("identifier_type", "temporary"),
+        identifier_type=identifier_type,
         is_primary=True,
         created_by=actor,
     ))
