@@ -52,6 +52,31 @@ class RequirementLifecyclePolicyUpsert(BaseModel):
             if key in seen:
                 raise ValueError("Duplicate lifecycle transition")
             seen.add(key)
+            expected = {
+                "submit": ("Draft", "InReview"),
+                "resubmit": ("Rejected", "InReview"),
+                "accept": ("InReview", "Accepted"),
+                "reject": ("InReview", "Rejected"),
+                "obsolete": (None, "Obsolete"),
+            }[transition.command]
+            if transition.to_state != expected[1] or (
+                expected[0] is not None and transition.from_state != expected[0]
+            ):
+                raise ValueError("Transition states do not match the lifecycle command semantics")
+            if transition.command in {"submit", "resubmit"} and not transition.require_assigned_reviewer:
+                raise ValueError("Submission transitions must require an assigned reviewer")
+            if transition.command in {"reject", "obsolete"} and not transition.require_reason:
+                raise ValueError("Reject and obsolete transitions must require a rationale")
+            if transition.command == "obsolete" and transition.from_state not in {"Draft", "Rejected", "Accepted"}:
+                raise ValueError("Obsolete transitions are only allowed from Draft, Rejected, or Accepted")
+        if "Obsolete" in self.enabled_states and any(
+            transition.from_state == "Obsolete" for transition in self.transitions
+        ):
+            raise ValueError("Obsolete cannot be a source state for lifecycle transitions")
+        if not set(self.editable_states).issubset(set(self.enabled_states)):
+            raise ValueError("Editable states must be enabled")
+        if any(state not in {"Draft", "Rejected"} for state in self.editable_states):
+            raise ValueError("Only Draft and Rejected may be editable")
         return self
 
 
