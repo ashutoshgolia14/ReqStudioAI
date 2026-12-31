@@ -159,6 +159,14 @@ class ReqManContextSource:
                 raise ReqManContractViolation("Req Man substituted a different requirement revision")
         if revision_ref is not None and record.revision_id is None:
             raise ReqManContractViolation("Req Man did not identify the explicitly requested revision")
+        try:
+            requested_requirement_uuid = UUID(request.requirement_id)
+        except (ValueError, TypeError):
+            requested_requirement_uuid = None
+        if requested_requirement_uuid is not None and record.requirement_id != requested_requirement_uuid:
+            raise ReqManContractViolation("Req Man returned a different requirement identity")
+        if requested_requirement_uuid is None and record.primary_identifier != request.requirement_id:
+            raise ReqManContractViolation("Req Man returned a different requirement identifier")
 
         payload = {
             "schema_version": "1.0",
