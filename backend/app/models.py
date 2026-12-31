@@ -209,6 +209,29 @@ class ReqManRequirement(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
 
 
+class ReqManRequirementIdentifier(Base):
+    """Project-scoped identifier/alias history for a stable requirement UUID."""
+
+    __tablename__ = "reqman_requirement_identifiers"
+    __table_args__ = (
+        UniqueConstraint("project_id", "identifier", name="uq_reqman_identifier_project_value"),
+        CheckConstraint("identifier_type IN ('temporary', 'permanent', 'legacy')",
+                        name="ck_reqman_identifier_type"),
+        Index("ix_reqman_identifiers_requirement", "requirement_id"),
+        Index("ix_reqman_identifiers_project", "project_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False)
+    project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id", ondelete="RESTRICT"), nullable=False)
+    requirement_id: Mapped[UUID] = mapped_column(ForeignKey("reqman_requirements.id", ondelete="RESTRICT"), nullable=False)
+    identifier: Mapped[str] = mapped_column(String(200), nullable=False)
+    identifier_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    is_primary: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
 class ReqManRequirementRevision(Base):
     """Immutable controlled snapshot; current working content remains on Requirement."""
 
