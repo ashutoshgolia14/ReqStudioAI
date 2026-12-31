@@ -110,7 +110,7 @@ def test_provider_passes_explicit_revision_without_fallback():
     reader = FakeReqManReader(record=record)
     provider = ReqManContextSource(reader)
 
-    result = provider.retrieve(make_request(query={"revision_ref": str(revision_id)}), make_auth())
+    result = provider.retrieve(make_request(requirement_id="REQ-2", query={"revision_ref": str(revision_id)}), make_auth())
 
     assert reader.calls[0]["revision_ref"] == str(revision_id)
     assert reader.calls[0]["revision_selection"] == "explicit"
