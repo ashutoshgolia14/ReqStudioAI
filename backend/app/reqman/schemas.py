@@ -36,7 +36,9 @@ class RequirementIdentifierPolicyOut(BaseModel):
     updated_at: datetime
 
 class RequirementCreate(BaseModel):
-    primary_identifier: str | None = Field(default=None, min_length=1, max_length=200)\n    generate_identifier: bool = False
+    primary_identifier: str | None = Field(default=None, min_length=1, max_length=200)
+    generate_identifier: bool = False
+    identifier_namespace: str = Field(default="requirement", min_length=1, max_length=80, pattern=r"^[A-Za-z0-9_-]+$")
     identifier_type: Literal["temporary", "permanent"] = "temporary"
     requirement_type: str = Field(min_length=1, max_length=100)
     source_type: str = Field(min_length=1, max_length=100)
