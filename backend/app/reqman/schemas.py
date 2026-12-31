@@ -1,6 +1,6 @@
 """API schemas for Req Man requirement commands and queries."""
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 class RequirementCreate(BaseModel):
     primary_identifier: str = Field(min_length=1, max_length=200)
+    identifier_type: Literal["temporary", "permanent"] = "temporary"
     requirement_type: str = Field(min_length=1, max_length=100)
     source_type: str = Field(min_length=1, max_length=100)
     engineering_level: str = Field(min_length=1, max_length=100)
@@ -21,6 +22,22 @@ class RequirementCreate(BaseModel):
     verification_status: str | None = Field(default=None, max_length=100)
     quality_review_status: str | None = Field(default=None, max_length=100)
     extension_attributes: dict[str, Any] = Field(default_factory=dict)
+
+
+class RequirementIdentifierPromotion(BaseModel):
+    permanent_identifier: str = Field(min_length=1, max_length=200)
+
+
+class RequirementIdentifierOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    requirement_id: UUID
+    identifier: str
+    identifier_type: Literal["temporary", "permanent", "legacy"]
+    is_primary: bool
+    created_by: str
+    created_at: datetime
 
 
 class RequirementUpdate(BaseModel):
