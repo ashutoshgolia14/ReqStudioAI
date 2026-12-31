@@ -227,6 +227,10 @@ class ReqManRequirement(Base):
     organization_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False)
     project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id", ondelete="RESTRICT"), nullable=False)
     primary_identifier: Mapped[str] = mapped_column(String(200), nullable=False)
+    review_responsible_subject: Mapped[str | None] = mapped_column(String(255))
+    active_review_revision_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("reqman_requirement_revisions.id", ondelete="RESTRICT")
+    )
     requirement_type: Mapped[str] = mapped_column(String(100), nullable=False)
     source_type: Mapped[str] = mapped_column(String(100), nullable=False)
     engineering_level: Mapped[str] = mapped_column(String(100), nullable=False)
@@ -291,3 +295,74 @@ class ReqManRequirementRevision(Base):
     accepted_by: Mapped[str | None] = mapped_column(String(255))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
     accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+
+class ReqManLifecyclePolicy(Base):
+    """Versioned project-scoped lifecycle and review policy."""
+
+    __tablename__ = "reqman_lifecycle_policies"
+    __table_args__ = (
+        UniqueConstraint("project_id", name="uq_reqman_lifecycle_policy_project"),
+        Index("ix_reqman_lifecycle_policy_project", "project_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False)
+    project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id", ondelete="RESTRICT"), nullable=False)
+    policy_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    policy_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    policy_data: Mapped[dict] = mapped_column(JSON, nullable=False)
+    updated_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
+
+
+class ReqManRequirementLifecycleEvent(Base):
+    """Append-only record of a controlled requirement lifecycle command."""
+
+    __tablename__ = "reqman_requirement_lifecycle_events"
+    __table_args__ = (
+        Index("ix_reqman_lifecycle_events_requirement_time", "requirement_id", "created_at"),
+        Index("ix_reqman_lifecycle_events_project_time", "project_id", "created_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False)
+    project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id", ondelete="RESTRICT"), nullable=False)
+    requirement_id: Mapped[UUID] = mapped_column(ForeignKey("reqman_requirements.id", ondelete="RESTRICT"), nullable=False)
+    revision_id: Mapped[UUID | None] = mapped_column(ForeignKey("reqman_requirement_revisions.id", ondelete="RESTRICT"))
+    command: Mapped[str] = mapped_column(String(40), nullable=False)
+    from_state: Mapped[str] = mapped_column(String(32), nullable=False)
+    to_state: Mapped[str] = mapped_column(String(32), nullable=False)
+    actor_subject: Mapped[str] = mapped_column(String(255), nullable=False)
+    reviewer_subject: Mapped[str | None] = mapped_column(String(255))
+    rationale: Mapped[str | None] = mapped_column(Text)
+    policy_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    policy_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    version_before: Mapped[int] = mapped_column(Integer, nullable=False)
+    version_after: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class ReqManRequirementReviewDecision(Base):
+    """Immutable accept/reject decision tied to an exact requirement revision."""
+
+    __tablename__ = "reqman_requirement_review_decisions"
+    __table_args__ = (
+        UniqueConstraint("revision_id", name="uq_reqman_review_decision_revision"),
+        Index("ix_reqman_review_decisions_requirement_time", "requirement_id", "created_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False)
+    project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id", ondelete="RESTRICT"), nullable=False)
+    requirement_id: Mapped[UUID] = mapped_column(ForeignKey("reqman_requirements.id", ondelete="RESTRICT"), nullable=False)
+    revision_id: Mapped[UUID] = mapped_column(ForeignKey("reqman_requirement_revisions.id", ondelete="RESTRICT"), nullable=False)
+    decision: Mapped[str] = mapped_column(String(20), nullable=False)
+    reviewer_subject: Mapped[str] = mapped_column(String(255), nullable=False)
+    rationale: Mapped[str | None] = mapped_column(Text)
+    policy_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    policy_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    version_before: Mapped[int] = mapped_column(Integer, nullable=False)
+    version_after: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
