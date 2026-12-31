@@ -10,7 +10,8 @@ from app.core.security import CurrentUser
 from app.db import get_db
 from app.reqman.schemas import (
     RequirementCreate, RequirementIdentifierOut, RequirementIdentifierPromotion,
-    RequirementIdentifierPolicyOut, RequirementIdentifierPolicyUpsert,\n    RequirementOut, RequirementRevisionCreate, RequirementRevisionOut, RequirementUpdate,
+    RequirementIdentifierPolicyOut, RequirementIdentifierPolicyUpsert,
+    RequirementOut, RequirementRevisionCreate, RequirementRevisionOut, RequirementUpdate,
 )
 from app.reqman.service import (
     InvalidRevisionHistory, RequirementNotFoundError, RequirementVersionConflict,
@@ -106,7 +107,8 @@ def set_requirement_identifier_policy_endpoint(
     except Exception as exc:
         raise _handle_service_error(exc) from exc
 
-\n@router.get("/{requirement_id}", response_model=RequirementOut)
+
+@router.get("/{requirement_id}", response_model=RequirementOut)
 def get_requirement_endpoint(
     organization_id: UUID, project_id: UUID, requirement_id: UUID,
     response: Response, user: CurrentUser, db: Session = Depends(get_db),
