@@ -9,13 +9,13 @@ from app.core.authorization import require_project_role
 from app.core.security import CurrentUser
 from app.db import get_db
 from app.reqman.schemas import (
-    RequirementCreate, RequirementOut, RequirementRevisionCreate,
-    RequirementRevisionOut, RequirementUpdate,
+    RequirementCreate, RequirementIdentifierOut, RequirementIdentifierPromotion,
+    RequirementOut, RequirementRevisionCreate, RequirementRevisionOut, RequirementUpdate,
 )
 from app.reqman.service import (
     InvalidRevisionHistory, RequirementNotFoundError, RequirementVersionConflict,
-    create_requirement, create_revision, get_requirement, list_revisions,
-    update_requirement,
+    create_requirement, create_revision, get_requirement, list_identifiers, list_revisions,
+    promote_requirement_identifier, update_requirement,
 )
 
 router = APIRouter(
@@ -143,3 +143,45 @@ def list_requirement_revisions_endpoint(
         )
     except Exception as exc:
         raise _handle_service_error(exc) from exc
+
+
+@router.get("/{requirement_id}/identifiers", response_model=list[RequirementIdentifierOut])
+def list_requirement_identifiers_endpoint(
+    organization_id: UUID, project_id: UUID, requirement_id: UUID,
+    user: CurrentUser, db: Session = Depends(get_db),
+):
+    require_project_role(db, user, organization_id, project_id)
+    try:
+        return list_identifiers(
+            db, organization_id=organization_id, project_id=project_id,
+            requirement_id=requirement_id,
+        )
+    except Exception as exc:
+        raise _handle_service_error(exc) from exc
+
+
+@router.post("/{requirement_id}/identifiers/promote", response_model=RequirementOut)
+def promote_requirement_identifier_endpoint(
+    organization_id: UUID, project_id: UUID, requirement_id: UUID,
+    payload: RequirementIdentifierPromotion, response: Response, user: CurrentUser,
+    if_match: str | None = Header(default=None, alias="If-Match"),
+    db: Session = Depends(get_db),
+):
+    require_project_role(db, user, organization_id, project_id, WRITE_ROLES)
+    expected = _expected_version(if_match)
+    try:
+        row = promote_requirement_identifier(
+            db, organization_id=organization_id, project_id=project_id,
+            requirement_id=requirement_id, actor=user.subject,
+            expected_version=expected, permanent_identifier=payload.permanent_identifier,
+        )
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Permanent requirement identifier already exists in this project",
+        ) from exc
+    except Exception as exc:
+        raise _handle_service_error(exc) from exc
+    response.headers["ETag"] = f'"{row.version}"'
+    return row
