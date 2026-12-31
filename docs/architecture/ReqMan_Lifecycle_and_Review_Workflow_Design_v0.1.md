@@ -198,14 +198,30 @@ Do not add a generic endpoint that accepts arbitrary target lifecycle state.
 - Database uniqueness constraints provide final protection against duplicate active decisions.
 - PostgreSQL concurrency tests are required; SQLite unit tests alone do not prove row-lock/CAS behaviour.
 
-## 10. Implementation increments
+## 10. Implementation status
+
+### Increment 3H-A — policy and persistence foundation
+
+Initial foundation has been added on the feature branch:
+
+- Project-scoped lifecycle policy persistence with policy ID/version and JSON policy payload.
+- Pydantic policy contracts for enabled states, transitions, command roles, reviewer roles, editability, self-review setting, and required preconditions.
+- Duplicate transition and disabled-state references are rejected by schema validation.
+- Requirement persistence now includes reviewer subject and active review revision reference.
+- Append-oriented lifecycle event and review decision tables are defined.
+- Project-scoped GET/PUT lifecycle-policy endpoints are available; policy updates require project_owner or project_manager.
+- Unit tests cover policy persistence and basic schema validation.
+
+This is a persistence/configuration foundation only. Lifecycle transition commands, reviewer membership validation, review decision execution, and full API authorization tests are not yet implemented. CI verification for the exact current branch head is pending; this increment must not be treated as complete until CI passes.
+
+## 11. Implementation increments
 
 1. **3H-A — Policy and persistence foundation:** validated policy schema/provider, reviewer field, active revision reference, lifecycle event/decision tables, migration.
 2. **3H-B — Commands:** assign reviewer, submit/re-submit, accept/reject, obsolete, transactional state and revision updates.
 3. **3H-C — API and authorization:** endpoints, ETag handling, role checks, reviewer membership and self-review enforcement.
 4. **3H-D — Verification:** unit/API tests, tenant isolation, stale versions, invalid transitions, duplicate decisions, migration downgrade/upgrade, PostgreSQL-backed concurrency tests where CI infrastructure permits.
 
-## 11. Explicit exclusions
+## 12. Explicit exclusions
 
 - UI screens and notifications.
 - Bulk review queues and multi-reviewer quorum.
@@ -215,7 +231,7 @@ Do not add a generic endpoint that accepts arbitrary target lifecycle state.
 - Reopen/supersede accepted revision workflow.
 - Electronic signatures or regulatory compliance claims.
 
-## 12. Acceptance criteria
+## 13. Acceptance criteria
 
 - Invalid transitions cannot be performed through API or service commands.
 - Only authorized project members can assign reviewers or decide reviews.
