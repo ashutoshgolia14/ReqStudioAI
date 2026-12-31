@@ -241,7 +241,7 @@ class SqlAlchemyReqManContextReader:
         requirement_ref: str, revision_ref: str | None, revision_selection: str,
         include_opl_references: bool,
     ) -> ReqManRecord:
-        from sqlalchemy import select
+        from sqlalchemy import or_, select
         from app.models import (
             OrganizationMembership, Project, ProjectMembership,
             ReqManRequirement, ReqManRequirementIdentifier, ReqManRequirementRevision,
@@ -282,9 +282,10 @@ class SqlAlchemyReqManContextReader:
                 ReqManRequirementIdentifier,
                 ReqManRequirementIdentifier.requirement_id == ReqManRequirement.id,
             ).where(
-                ReqManRequirementIdentifier.project_id == project_id,
-                ReqManRequirementIdentifier.organization_id == organization_id,
-                ReqManRequirementIdentifier.identifier == requirement_ref,
+                or_(
+                    ReqManRequirementIdentifier.identifier == requirement_ref,
+                    ReqManRequirement.primary_identifier == requirement_ref,
+                )
             )
         requirement = self._db.scalar(query)
         if requirement is None:
