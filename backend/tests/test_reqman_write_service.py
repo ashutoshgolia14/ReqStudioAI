@@ -434,13 +434,14 @@ def test_review_acceptance_targets_exact_active_revision_and_is_audited(db_scope
         db, organization_id=org.id, project_id=project.id, requirement_id=row.id,
         actor="engineer", actor_role="engineer", expected_version=row.version,
     )
+    version_before_decision = row.version
     accepted = decide_requirement_review(
         db, organization_id=org.id, project_id=project.id, requirement_id=row.id,
         actor="reviewer-1", actor_role="reviewer", expected_version=row.version,
         revision_id=revision.id, decision="Accepted",
     )
     assert accepted.lifecycle_state == "Accepted"
-    assert accepted.version == row.version + 1
+    assert accepted.version == version_before_decision + 1
     assert revision.revision_state == "Accepted"
     assert revision.accepted_by == "reviewer-1"
     assert len(list_review_decisions(
@@ -475,17 +476,19 @@ def test_review_rejection_requires_rationale_and_allows_edit_and_resubmit(db_sco
             actor="reviewer-1", actor_role="reviewer", expected_version=row.version,
             revision_id=revision.id, decision="Rejected",
         )
+    version_before_rejection = row.version
     row = decide_requirement_review(
         db, organization_id=org.id, project_id=project.id, requirement_id=row.id,
-        actor="reviewer-1", actor_role="reviewer", expected_version=row.version,
+        actor="reviewer-1", actor_role="reviewer", expected_version=version_before_rejection,
         revision_id=revision.id, decision="Rejected", rationale="Insufficient verification criteria",
     )
     assert row.lifecycle_state == "Rejected"
+    version_before_update = row.version
     updated = update_requirement(
         db, organization_id=org.id, project_id=project.id, requirement_id=row.id,
-        actor="engineer", expected_version=row.version, values={"text": "Revised requirement."},
+        actor="engineer", expected_version=version_before_update, values={"text": "Revised requirement."},
     )
-    assert updated.version == row.version + 1
+    assert updated.version == version_before_update + 1
     assert updated.text == "Revised requirement."
 
 
