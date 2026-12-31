@@ -469,8 +469,10 @@ def submit_requirement_for_review(db: Session, *, organization_id: UUID, project
                                   requirement_id: UUID, actor: str, actor_role: str,
                                   expected_version: int, change_summary: str | None = None):
     row = _scoped_requirement(db, organization_id, project_id, requirement_id)
-    command = "submit" if row.lifecycle_state == "Draft" else "resubmit"
-    policy, data, transition = _transition(db, organization_id, project_id, row.lifecycle_state, command)
+    from_state = row.lifecycle_state
+    content_snapshot = _snapshot(row)
+    command = "submit" if from_state == "Draft" else "resubmit"
+    policy, data, transition = _transition(db, organization_id, project_id, from_state, command)
     _require_transition_role(transition, actor_role)
     reviewer = row.review_responsible_subject
     if transition.get("require_assigned_reviewer", True) and not reviewer:
@@ -482,7 +484,7 @@ def submit_requirement_for_review(db: Session, *, organization_id: UUID, project
         ReqManRequirement.organization_id == organization_id,
         ReqManRequirement.project_id == project_id,
         ReqManRequirement.version == expected_version,
-        ReqManRequirement.lifecycle_state == row.lifecycle_state,
+        ReqManRequirement.lifecycle_state == from_state,
     ).values(lifecycle_state=transition["to_state"], version=expected_version + 1,
              updated_by=actor, updated_at=datetime.now(timezone.utc)))
     if result.rowcount != 1:
@@ -490,7 +492,7 @@ def submit_requirement_for_review(db: Session, *, organization_id: UUID, project
         raise RequirementVersionConflict("Requirement was modified by another user; reload before retrying")
     revision = ReqManRequirementRevision(
         requirement_id=requirement_id, revision_number=_next_revision_number(db, requirement_id),
-        content_snapshot=_snapshot(row),
+        content_snapshot=content_snapshot,
         change_summary=(change_summary or f"Submitted for review by {actor}").strip(),
         revision_state="InReview", created_by=actor,
     )
@@ -500,7 +502,7 @@ def submit_requirement_for_review(db: Session, *, organization_id: UUID, project
         ReqManRequirement.id == requirement_id
     ).values(active_review_revision_id=revision.id))
     _append_lifecycle_event(
-        db, row=row, command=command, from_state=row.lifecycle_state,
+        db, row=row, command=command, from_state=from_state,
         to_state=transition["to_state"], actor=actor, reviewer=reviewer,
         rationale=change_summary, policy=policy, version_before=expected_version,
         revision_id=revision.id,
@@ -583,7 +585,8 @@ def obsolete_requirement(db: Session, *, organization_id: UUID, project_id: UUID
                          requirement_id: UUID, actor: str, actor_role: str,
                          expected_version: int, rationale: str):
     row = _scoped_requirement(db, organization_id, project_id, requirement_id)
-    policy, _, transition = _transition(db, organization_id, project_id, row.lifecycle_state, "obsolete")
+    from_state = row.lifecycle_state
+    policy, _, transition = _transition(db, organization_id, project_id, from_state, "obsolete")
     _require_transition_role(transition, actor_role)
     if transition.get("require_reason", True) and not rationale.strip():
         raise ValueError("A non-blank obsolescence rationale is required")
@@ -592,14 +595,14 @@ def obsolete_requirement(db: Session, *, organization_id: UUID, project_id: UUID
         ReqManRequirement.organization_id == organization_id,
         ReqManRequirement.project_id == project_id,
         ReqManRequirement.version == expected_version,
-        ReqManRequirement.lifecycle_state == row.lifecycle_state,
+        ReqManRequirement.lifecycle_state == from_state,
     ).values(lifecycle_state=transition["to_state"], version=expected_version + 1,
              updated_by=actor, updated_at=datetime.now(timezone.utc)))
     if result.rowcount != 1:
         db.rollback()
         raise RequirementVersionConflict("Requirement was modified by another user; reload before retrying")
     _append_lifecycle_event(
-        db, row=row, command="obsolete", from_state=row.lifecycle_state,
+        db, row=row, command="obsolete", from_state=from_state,
         to_state=transition["to_state"], actor=actor,
         reviewer=row.review_responsible_subject, rationale=rationale,
         policy=policy, version_before=expected_version,
