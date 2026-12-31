@@ -3,6 +3,8 @@
 Revision ID: 0005_reqman_identifiers
 Revises: 0004_reqman_foundation
 """
+from uuid import uuid4
+
 from alembic import op
 import sqlalchemy as sa
 
@@ -64,19 +66,28 @@ def upgrade() -> None:
         sa.column("created_by", sa.String(255)),
         sa.column("created_at", sa.DateTime(timezone=True)),
     )
-    op.execute(
-        sa.insert(identifiers).from_select(
-            [
-                "id", "organization_id", "project_id", "requirement_id",
-                "identifier", "identifier_type", "is_primary", "created_by", "created_at",
-            ],
-            sa.select(
-                sa.func.random(), requirements.c.organization_id, requirements.c.project_id,
-                requirements.c.id, requirements.c.primary_identifier, sa.literal("permanent"),
-                sa.literal(True), requirements.c.created_by, requirements.c.created_at,
-            ),
+    connection = op.get_bind()
+    existing = connection.execute(
+        sa.select(
+            requirements.c.organization_id, requirements.c.project_id,
+            requirements.c.id, requirements.c.primary_identifier,
+            requirements.c.created_by, requirements.c.created_at,
         )
-    )
+    ).mappings()
+    for row in existing:
+        connection.execute(
+            sa.insert(identifiers).values(
+                id=uuid4(),
+                organization_id=row["organization_id"],
+                project_id=row["project_id"],
+                requirement_id=row["id"],
+                identifier=row["primary_identifier"],
+                identifier_type="permanent",
+                is_primary=True,
+                created_by=row["created_by"],
+                created_at=row["created_at"],
+            )
+        )
 
 
 def downgrade() -> None:
