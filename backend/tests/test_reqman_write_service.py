@@ -9,7 +9,7 @@ from app.models import Organization, Project
 from app.reqman.service import (
     RequirementNotFoundError, RequirementVersionConflict,
     create_requirement, create_revision, get_requirement, list_revisions,
-    update_requirement,
+    update_requirement, list_identifiers, promote_requirement_identifier,
 )
 
 
@@ -161,3 +161,63 @@ def test_update_rejects_null_non_nullable_and_blank_requirement_text(db_scope):
             requirement_id=row.id, actor="engineer", expected_version=1,
             values={"text": "   "},
         )
+
+
+def test_create_registers_initial_temporary_identifier(db_scope):
+    db, org, project = db_scope
+    row = _create(db, org, project, "TMP-REQ-001")
+    aliases = list_identifiers(
+        db, organization_id=org.id, project_id=project.id, requirement_id=row.id
+    )
+    assert len(aliases) == 1
+    assert aliases[0].identifier == "TMP-REQ-001"
+    assert aliases[0].identifier_type == "temporary"
+    assert aliases[0].is_primary is True
+
+
+def test_promotion_preserves_temporary_alias_and_changes_primary_identifier(db_scope):
+    db, org, project = db_scope
+    row = _create(db, org, project, "TMP-REQ-001")
+
+    promoted = promote_requirement_identifier(
+        db, organization_id=org.id, project_id=project.id,
+        requirement_id=row.id, actor="project_manager", expected_version=1,
+        permanent_identifier="SYS-REQ-0042",
+    )
+    aliases = list_identifiers(
+        db, organization_id=org.id, project_id=project.id, requirement_id=row.id
+    )
+    by_value = {alias.identifier: alias for alias in aliases}
+
+    assert promoted.primary_identifier == "SYS-REQ-0042"
+    assert promoted.version == 2
+    assert by_value["TMP-REQ-001"].is_primary is False
+    assert by_value["TMP-REQ-001"].identifier_type == "temporary"
+    assert by_value["SYS-REQ-0042"].is_primary is True
+    assert by_value["SYS-REQ-0042"].identifier_type == "permanent"
+
+
+def test_promotion_rejects_stale_version_and_duplicate_project_identifier(db_scope):
+    db, org, project = db_scope
+    first = _create(db, org, project, "TMP-REQ-001")
+    second = _create(db, org, project, "TMP-REQ-002")
+
+    with pytest.raises(RequirementVersionConflict):
+        promote_requirement_identifier(
+            db, organization_id=org.id, project_id=project.id,
+            requirement_id=first.id, actor="manager", expected_version=4,
+            permanent_identifier="SYS-REQ-1",
+        )
+    promote_requirement_identifier(
+        db, organization_id=org.id, project_id=project.id,
+        requirement_id=first.id, actor="manager", expected_version=1,
+        permanent_identifier="SYS-REQ-1",
+    )
+    from sqlalchemy.exc import IntegrityError
+    with pytest.raises(IntegrityError):
+        promote_requirement_identifier(
+            db, organization_id=org.id, project_id=project.id,
+            requirement_id=second.id, actor="manager", expected_version=1,
+            permanent_identifier="SYS-REQ-1",
+        )
+    db.rollback()
