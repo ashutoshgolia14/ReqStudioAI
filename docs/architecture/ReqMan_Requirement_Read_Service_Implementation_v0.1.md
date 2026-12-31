@@ -25,7 +25,7 @@ Not included:
 - Requirement lifecycle transition and acceptance commands.
 - OPL, relationship expansion, review assignment, findings and analysis persistence.
 - Generic Core artifact/revision integration, until its contract is implemented and agreed.
-- Wiring the provider into the Agent execution path; that is a separate integration step after this service is verified.
+- Related-requirement and project-context retrieval.
 
 ## 2. Current working content and revision storage
 
@@ -55,7 +55,13 @@ Migration `0004_reqman_requirement_foundation` adds:
 
 The initial uniqueness rule is one primary identifier per project. Alias namespaces and configurable identifier allocation are deferred; this is not a claim that the final identifier policy is complete.
 
-## 5. Verification
+## 5. Execution integration (Increment 3C)
+
+The Execution Manager now constructs the Req Man provider using the active database session and retrieves every work-item requirement through `SqlAlchemyReqManContextReader`. The Context Manager allowlist contains only `reqman`; Task input is no longer registered as a context source. Task input supplies a requirement reference and optional `parameters` object only. Requirement content fields supplied in Task input are not forwarded as authoritative content to Agents.
+
+The execution path fails the work item when Req Man lookup, authorization or contract validation fails. It does not fall back to Task input. The resulting immutable snapshot records the resolved Req Man UUID, current-working ETag/version and retrieval provenance. Agents assigned to the same work item continue to share the same snapshot.
+
+## 6. Verification
 
 Unit tests cover:
 - Current working content and ETag.
@@ -66,7 +72,7 @@ Unit tests cover:
 
 The migration is expected to be checked through the existing CI downgrade/upgrade path. Live production data migration and end-to-end Agent execution against Req Man are not claimed by this increment.
 
-## 6. Known limitations
+## 7. Known limitations
 
 - The implementation uses SQLAlchemy JSON for portability with the current test database; PostgreSQL JSONB specialization can be introduced through the persistence mapping when needed.
 - Current working content is versioned by an integer concurrency token. A write API must use optimistic concurrency before allowing concurrent edits.

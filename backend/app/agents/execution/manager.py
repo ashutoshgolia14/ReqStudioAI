@@ -11,10 +11,8 @@ from sqlalchemy.orm import Session
 from app.agents.catalogue.models import AgentDefinition, TaskDefinition, WorkflowDefinition
 from app.agents.catalogue.registry import CatalogueRegistry
 from app.agents.context.manager import ContextManager
-from app.agents.context.models import (
-    ContextItem, ContextPolicy, ContextSourceRequest, ContextSourceResult,
-    ExecutionAuthorization,
-)
+from app.agents.context.reqman import ReqManContextSource, SqlAlchemyReqManContextReader
+from app.agents.context.models import ContextPolicy, ExecutionAuthorization
 from app.agents.context.store import SqlAlchemyContextSnapshotStore
 from app.agents.execution.engine import AgentExecutionContext, AgentInvoker, DAGOrchestrator
 from app.models import AgentExecutionNodeRun, AgentExecutionRun
@@ -22,20 +20,6 @@ from app.models import AgentExecutionNodeRun, AgentExecutionRun
 
 class ExecutionDefinitionError(ValueError):
     pass
-
-
-class _TaskInputContextSource:
-    """Increment-2 provider: snapshot requirement data already supplied in Task input."""
-    source_id = "task_input"
-
-    def __init__(self, item: dict[str, Any]):
-        self.item = item
-
-    def retrieve(self, request: ContextSourceRequest, authorization: ExecutionAuthorization) -> ContextSourceResult:
-        return ContextSourceResult(items=(ContextItem(
-            source_id=self.source_id, artifact_id=request.requirement_id,
-            artifact_type="requirement", revision=None, content=self.item,
-        ),), source_version="task-input-v1")
 
 
 class ExecutionManager:
@@ -121,14 +105,17 @@ class ExecutionManager:
             if not isinstance(item, dict):
                 raise ExecutionDefinitionError("Each requirement work item must be a JSON object")
             rid = item.get(id_key)
-            if not enabled and rid is None:
-                rid = "__single__"
+            if rid is None:
+                raise ExecutionDefinitionError(f"Each work item must contain a non-empty '{id_key}'")
             if not isinstance(rid, str) or not rid.strip():
                 raise ExecutionDefinitionError(f"Each work item must contain a non-empty '{id_key}'")
             if rid in seen:
                 raise ExecutionDefinitionError(f"Duplicate requirement work-item ID: {rid}")
             seen.add(rid)
-            result.append((rid, rid, item))
+            parameters = item.get("parameters", {})
+            if not isinstance(parameters, dict):
+                raise ExecutionDefinitionError("work-item 'parameters' must be a JSON object")
+            result.append((rid, rid, {"requirement_id": rid, "parameters": parameters}))
         return result
 
     def execute_run(self, db: Session, run_id: UUID, agent_invoker: AgentInvoker) -> None:
@@ -167,17 +154,24 @@ class ExecutionManager:
                 auth = ExecutionAuthorization(
                     run_id=run.id, organization_id=run.organization_id, project_id=run.project_id,
                     subject=run.requested_by_subject, allowed_scopes=frozenset(scopes),
-                    allowed_source_ids=frozenset({"task_input"}),
+                    allowed_source_ids=frozenset({"reqman"}),
                 )
                 policy = ContextPolicy(
-                    policy_id=policy_cfg.get("policy_id", "reqstudio.context.task_input"),
+                    policy_id=policy_cfg.get("policy_id", "reqstudio.context.reqman"),
                     version=policy_cfg.get("version", "1.0.0"),
                     allowed_scopes=frozenset(scopes), max_items=policy_cfg.get("max_items", 100),
                     max_payload_bytes=policy_cfg.get("max_payload_bytes", 256000),
                     max_expansions=0,
                 )
-                cm = ContextManager(sources={"task_input": _TaskInputContextSource(item_input)},
-                                    store=SqlAlchemyContextSnapshotStore(db))
+                parameters = item_input.get("parameters", {})
+                if not isinstance(parameters, dict):
+                    raise ExecutionDefinitionError("work-item 'parameters' must be a JSON object")
+                # Req Man is the sole authoritative requirement-content source.
+                agent_input = {"requirement_id": requirement_id, "parameters": parameters}
+                cm = ContextManager(
+                    sources={"reqman": ReqManContextSource(SqlAlchemyReqManContextReader(db))},
+                    store=SqlAlchemyContextSnapshotStore(db),
+                )
                 snapshot = cm.create_requirement_snapshot(
                     authorization=auth, requirement_id=requirement_id, policy=policy, scopes=scopes,
                 )
@@ -207,7 +201,7 @@ class ExecutionManager:
                     row.completed_at = datetime.now(timezone.utc)
                     db.commit()
                 result = self.orchestrator.execute(
-                    workflow=workflow, agents=agents, input_data=item_input, context=context,
+                    workflow=workflow, agents=agents, input_data=agent_input, context=context,
                     agent_invoker=agent_invoker, is_cancelled=lambda: self._is_cancelled(db, run),
                     on_node_started=started, on_node_succeeded=succeeded, on_node_failed=failed,
                 )

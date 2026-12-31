@@ -14,7 +14,10 @@ from app.models import (
     AgentExecutionNodeRun,
     AgentExecutionRun,
     Organization,
+    OrganizationMembership,
     Project,
+    ProjectMembership,
+    ReqManRequirement,
 )
 
 
@@ -151,6 +154,36 @@ def execution_db():
     engine.dispose()
 
 
+def _seed_requirement(db, org, project, identifier: str, text: str):
+    if db.scalar(select(OrganizationMembership).where(
+        OrganizationMembership.organization_id == org.id,
+        OrganizationMembership.user_subject == "owner",
+    )) is None:
+        db.add(OrganizationMembership(
+            organization_id=org.id, user_subject="owner", role="owner"
+        ))
+    if db.scalar(select(ProjectMembership).where(
+        ProjectMembership.project_id == project.id,
+        ProjectMembership.user_subject == "owner",
+    )) is None:
+        db.add(ProjectMembership(
+            project_id=project.id, user_subject="owner", role="project_owner"
+        ))
+    requirement = ReqManRequirement(
+        organization_id=org.id, project_id=project.id,
+        primary_identifier=identifier, requirement_type="functional",
+        source_type="customer", engineering_level="SYS", lifecycle_state="Draft",
+        terminal=True, derived=False, text=text, rationale="Authoritative Req Man rationale",
+        verification_criteria="The expected behaviour is demonstrated.",
+        verification_method="test", verification_status="planned",
+        quality_review_status="pending", extension_attributes={"source": "reqman"},
+        created_by="owner", updated_by="owner",
+    )
+    db.add(requirement)
+    db.commit()
+    return requirement
+
+
 def test_orchestrator_runs_independent_agents_and_merges_results(tmp_path):
     registry = _catalogue(tmp_path / "catalogue")
     composition = registry.resolve_service_pack("reqstudio.service_pack.automotive", "1.0.0")
@@ -215,6 +248,7 @@ def test_execution_manager_persists_manifest_and_node_evidence(tmp_path, executi
         select(AgentExecutionNodeRun).where(AgentExecutionNodeRun.run_id == run.id)
     ).all()) == 4
 
+    _seed_requirement(db, org, project, "REQ-1", "The system shall detect obstacles.")
     invoker = FakeAgentInvoker()
     manager.execute_run(db, run.id, invoker)
     db.refresh(run)
@@ -251,6 +285,7 @@ def test_execution_manager_records_agent_failure_and_skips_downstream(tmp_path, 
         input_data={"requirement_id": "REQ-2"},
     )
 
+    _seed_requirement(db, org, project, "REQ-2", "The system shall warn the driver.")
     manager.execute_run(
         db, run.id, FakeAgentInvoker(fail_agent="reqstudio.agent.requirements.clarity")
     )
@@ -281,7 +316,7 @@ def test_cancel_queued_execution_prevents_agent_invocation(tmp_path, execution_d
         service_pack_version="1.0.0",
         task_id="reqstudio.task.quality",
         task_version="1.0.0",
-        input_data={},
+        input_data={"requirement_id": "REQ-CANCELLED"},
     )
     manager.request_cancel(db, run)
     invoker = FakeAgentInvoker()
@@ -316,8 +351,8 @@ execution_policy:
         service_pack_id="reqstudio.service_pack.automotive", service_pack_version="1.0.0",
         task_id="reqstudio.task.quality", task_version="1.0.0",
         input_data={"requirements": [
-            {"requirement_id": "REQ-10", "text": "The system shall detect obstacles."},
-            {"requirement_id": "REQ-11", "text": "The system shall warn the driver."},
+            {"requirement_id": "REQ-10", "text": "UNTRUSTED TASK INPUT MUST NOT BE USED"},
+            {"requirement_id": "REQ-11", "text": "UNTRUSTED TASK INPUT MUST NOT BE USED"},
         ]},
     )
 
@@ -334,12 +369,18 @@ execution_policy:
             ))
             return {"agent_id": agent.id, "snapshot_id": str(snapshot.snapshot_id)}
 
+    _seed_requirement(db, org, project, "REQ-10", "Authoritative obstacle detection requirement.")
+    _seed_requirement(db, org, project, "REQ-11", "Authoritative driver warning requirement.")
     invoker = SnapshotAwareInvoker()
     manager.execute_run(db, run.id, invoker)
     db.refresh(run)
 
     assert run.status == "completed"
     assert {x[0] for x in invoker.received} == {"REQ-10", "REQ-11"}
+    assert {x[3]["requirement"]["text"] for x in invoker.received} == {
+        "Authoritative obstacle detection requirement.",
+        "Authoritative driver warning requirement.",
+    }
     assert len({x[1] for x in invoker.received if x[0] == "REQ-10"}) == 1
     assert len({x[1] for x in invoker.received if x[0] == "REQ-11"}) == 1
     assert len({x[1] for x in invoker.received}) == 2
@@ -350,6 +391,24 @@ execution_policy:
     assert len({row.context_snapshot_id for row in rows}) == 2
     assert all(row.context_content_hash for row in rows)
     assert len(run.result_data["work_items"]) == 2
+
+
+def test_execution_fails_without_reqman_requirement_and_does_not_use_task_input(tmp_path, execution_db):
+    db, org, project = execution_db
+    registry = _catalogue(tmp_path / "catalogue")
+    manager = ExecutionManager(registry, DAGOrchestrator(max_parallel_nodes=2))
+    run = manager.create_run(
+        db, organization_id=org.id, project_id=project.id, requested_by_subject="owner",
+        service_pack_id="reqstudio.service_pack.automotive", service_pack_version="1.0.0",
+        task_id="reqstudio.task.quality", task_version="1.0.0",
+        input_data={"requirement_id": "REQ-MISSING", "text": "Task input must not be used"},
+    )
+    invoker = FakeAgentInvoker()
+    manager.execute_run(db, run.id, invoker)
+    db.refresh(run)
+    assert run.status == "failed"
+    assert "RequirementAccessDenied" in run.error_message or "RequirementNotFound" in run.error_message
+    assert invoker.invoked == []
 
 
 def test_execution_rejects_unimplemented_context_scopes(tmp_path, execution_db):
