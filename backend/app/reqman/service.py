@@ -2,11 +2,13 @@
 from datetime import datetime, timezone
 from uuid import UUID
 
-from sqlalchemy import select, update\nfrom sqlalchemy.exc import IntegrityError
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models import (
-    Project, ReqManIdentifierPolicy, ReqManIdentifierSequence, ReqManRequirement,\n    ReqManRequirementIdentifier, ReqManRequirementRevision,
+    Project, ReqManIdentifierPolicy, ReqManIdentifierSequence,
+    ReqManRequirement, ReqManRequirementIdentifier, ReqManRequirementRevision,
 )
 
 
@@ -34,8 +36,7 @@ MUTABLE_FIELDS = {
 }
 
 
-def _scoped_requirement(db: Session, organization_id: UUID, project_id: UUID,
-                        requirement_id: UUID) -> ReqManRequirement:
+def _scoped_requirement(db, organization_id, project_id, requirement_id):
     row = db.scalar(select(ReqManRequirement).where(
         ReqManRequirement.id == requirement_id,
         ReqManRequirement.organization_id == organization_id,
@@ -46,23 +47,107 @@ def _scoped_requirement(db: Session, organization_id: UUID, project_id: UUID,
     return row
 
 
-def _snapshot(row: ReqManRequirement) -> dict:
+def _snapshot(row):
     return {
-        "requirement_type": row.requirement_type,
-        "source_type": row.source_type,
-        "engineering_level": row.engineering_level,
-        "text": row.text,
-        "derived": row.derived,
-        "terminal": row.terminal,
-        "injection_level": row.injection_level,
-        "lifecycle_state": row.lifecycle_state,
-        "rationale": row.rationale,
-        "verification_criteria": row.verification_criteria,
+        "requirement_type": row.requirement_type, "source_type": row.source_type,
+        "engineering_level": row.engineering_level, "text": row.text,
+        "derived": row.derived, "terminal": row.terminal,
+        "injection_level": row.injection_level, "lifecycle_state": row.lifecycle_state,
+        "rationale": row.rationale, "verification_criteria": row.verification_criteria,
         "verification_method": row.verification_method,
         "verification_status": row.verification_status,
         "quality_review_status": row.quality_review_status,
         "extension_attributes": row.extension_attributes or {},
     }
+
+
+def set_identifier_policy(db: Session, *, organization_id: UUID, project_id: UUID,
+                          actor: str, values: dict) -> ReqManIdentifierPolicy:
+    project = db.scalar(select(Project).where(
+        Project.id == project_id, Project.organization_id == organization_id
+    ))
+    if project is None:
+        raise RequirementNotFoundError("Project not found")
+    namespace = values.get("namespace", "requirement")
+    if not namespace or len(namespace) > 80 or not all(c.isalnum() or c in "_-" for c in namespace):
+        raise ValueError("Invalid identifier namespace")
+    prefix, suffix = values.get("prefix"), values.get("suffix")
+    separator = values.get("separator", "-")
+    for name, value in (("prefix", prefix), ("suffix", suffix), ("separator", separator)):
+        if value is not None and any(ord(c) < 32 for c in value):
+            raise ValueError(f"{name} cannot contain control characters")
+    if len((prefix or "") + separator + (suffix or "") + ("9" * values.get("padding_width", 4))) > 200:
+        raise ValueError("Formatted identifier can exceed 200 characters")
+    row = db.scalar(select(ReqManIdentifierPolicy).where(
+        ReqManIdentifierPolicy.organization_id == organization_id,
+        ReqManIdentifierPolicy.project_id == project_id,
+        ReqManIdentifierPolicy.namespace == namespace,
+    ).with_for_update())
+    if row is None:
+        row = ReqManIdentifierPolicy(
+            organization_id=organization_id, project_id=project_id,
+            namespace=namespace, updated_by=actor,
+        )
+        db.add(row)
+    for field in ("prefix", "separator", "suffix", "start_at", "padding_width", "identifier_type", "enabled"):
+        if field in values:
+            setattr(row, field, values[field])
+    row.updated_by = actor
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def get_identifier_policy(db: Session, *, organization_id: UUID, project_id: UUID,
+                          namespace: str = "requirement"):
+    return db.scalar(select(ReqManIdentifierPolicy).where(
+        ReqManIdentifierPolicy.organization_id == organization_id,
+        ReqManIdentifierPolicy.project_id == project_id,
+        ReqManIdentifierPolicy.namespace == namespace,
+    ))
+
+
+def allocate_requirement_identifier(db: Session, *, organization_id: UUID,
+                                    project_id: UUID, namespace: str = "requirement"):
+    policy = get_identifier_policy(db, organization_id=organization_id,
+                                   project_id=project_id, namespace=namespace)
+    if policy is None or not policy.enabled:
+        raise ValueError("No enabled identifier allocation policy is configured")
+    sequence = db.scalar(select(ReqManIdentifierSequence).where(
+        ReqManIdentifierSequence.organization_id == organization_id,
+        ReqManIdentifierSequence.project_id == project_id,
+        ReqManIdentifierSequence.namespace == namespace,
+    ).with_for_update())
+    if sequence is None:
+        sequence = ReqManIdentifierSequence(
+            organization_id=organization_id, project_id=project_id,
+            namespace=namespace, next_value=policy.start_at,
+        )
+        db.add(sequence)
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            sequence = db.scalar(select(ReqManIdentifierSequence).where(
+                ReqManIdentifierSequence.organization_id == organization_id,
+                ReqManIdentifierSequence.project_id == project_id,
+                ReqManIdentifierSequence.namespace == namespace,
+            ).with_for_update())
+            if sequence is None:
+                raise
+    number = sequence.next_value
+    sequence.next_value = number + 1
+    db.commit()
+    parts = []
+    if policy.prefix:
+        parts.append(policy.prefix)
+    parts.append(str(number).zfill(policy.padding_width))
+    if policy.suffix:
+        parts.append(policy.suffix)
+    identifier = policy.separator.join(parts)
+    if len(identifier) > 200:
+        raise ValueError("Generated identifier exceeds 200 characters")
+    return identifier, policy.identifier_type
 
 
 def create_requirement(db: Session, *, organization_id: UUID, project_id: UUID,
@@ -72,10 +157,21 @@ def create_requirement(db: Session, *, organization_id: UUID, project_id: UUID,
     ))
     if project is None:
         raise RequirementNotFoundError("Project not found")
-    identifier = values["primary_identifier"].strip()
+    explicit = values.get("primary_identifier")
+    generated = values.get("generate_identifier", False)
+    if bool(explicit) == bool(generated):
+        raise ValueError("Provide exactly one of primary_identifier or generate_identifier")
+    if generated:
+        identifier, identifier_type = allocate_requirement_identifier(
+            db, organization_id=organization_id, project_id=project_id,
+            namespace=values.get("identifier_namespace", "requirement"),
+        )
+    else:
+        identifier = explicit.strip()
+        identifier_type = values.get("identifier_type", "temporary")
     requirement_text = values["text"].strip()
-    if not identifier or not requirement_text:
-        raise ValueError("Requirement identifier and text must not be blank")
+    if not identifier or len(identifier) > 200 or not requirement_text:
+        raise ValueError("Requirement identifier and text must be non-blank and identifier <= 200 characters")
     row = ReqManRequirement(
         organization_id=organization_id, project_id=project_id,
         primary_identifier=identifier,
@@ -93,13 +189,9 @@ def create_requirement(db: Session, *, organization_id: UUID, project_id: UUID,
     db.add(row)
     db.flush()
     db.add(ReqManRequirementIdentifier(
-        organization_id=organization_id,
-        project_id=project_id,
-        requirement_id=row.id,
-        identifier=identifier,
-        identifier_type=identifier_type,
-        is_primary=True,
-        created_by=actor,
+        organization_id=organization_id, project_id=project_id,
+        requirement_id=row.id, identifier=identifier,
+        identifier_type=identifier_type, is_primary=True, created_by=actor,
     ))
     db.commit()
     db.refresh(row)
@@ -107,19 +199,17 @@ def create_requirement(db: Session, *, organization_id: UUID, project_id: UUID,
 
 
 def get_requirement(db: Session, *, organization_id: UUID, project_id: UUID,
-                    requirement_id: UUID) -> ReqManRequirement:
+                    requirement_id: UUID):
     return _scoped_requirement(db, organization_id, project_id, requirement_id)
 
 
 def update_requirement(db: Session, *, organization_id: UUID, project_id: UUID,
                        requirement_id: UUID, actor: str, expected_version: int,
-                       values: dict) -> ReqManRequirement:
-    changes = {key: value for key, value in values.items() if key in MUTABLE_FIELDS}
-    non_nullable = {
-        "requirement_type", "source_type", "engineering_level", "text",
-        "derived", "terminal", "extension_attributes",
-    }
-    if any(key in non_nullable and value is None for key, value in changes.items()):
+                       values: dict):
+    changes = {k: v for k, v in values.items() if k in MUTABLE_FIELDS}
+    non_nullable = {"requirement_type", "source_type", "engineering_level", "text",
+                    "derived", "terminal", "extension_attributes"}
+    if any(k in non_nullable and v is None for k, v in changes.items()):
         raise ValueError("Non-nullable requirement fields cannot be set to null")
     if "text" in changes:
         changes["text"] = changes["text"].strip()
@@ -127,23 +217,18 @@ def update_requirement(db: Session, *, organization_id: UUID, project_id: UUID,
             raise ValueError("Requirement text must not be blank")
     if not changes:
         raise ValueError("At least one mutable requirement field must be supplied")
-    now = datetime.now(timezone.utc)
-    result = db.execute(
-        update(ReqManRequirement)
-        .where(
-            ReqManRequirement.id == requirement_id,
-            ReqManRequirement.organization_id == organization_id,
-            ReqManRequirement.project_id == project_id,
-            ReqManRequirement.version == expected_version,
-        )
-        .values(**changes, version=expected_version + 1, updated_by=actor, updated_at=now)
-    )
+    result = db.execute(update(ReqManRequirement).where(
+        ReqManRequirement.id == requirement_id,
+        ReqManRequirement.organization_id == organization_id,
+        ReqManRequirement.project_id == project_id,
+        ReqManRequirement.version == expected_version,
+    ).values(**changes, version=expected_version + 1, updated_by=actor,
+             updated_at=datetime.now(timezone.utc)))
     if result.rowcount != 1:
         exists = db.scalar(select(ReqManRequirement.id).where(
             ReqManRequirement.id == requirement_id,
             ReqManRequirement.organization_id == organization_id,
-            ReqManRequirement.project_id == project_id,
-        ))
+            ReqManRequirement.project_id == project_id))
         db.rollback()
         if exists is None:
             raise RequirementNotFoundError("Requirement not found")
@@ -154,43 +239,30 @@ def update_requirement(db: Session, *, organization_id: UUID, project_id: UUID,
 
 def create_revision(db: Session, *, organization_id: UUID, project_id: UUID,
                     requirement_id: UUID, actor: str, expected_version: int,
-                    change_summary: str) -> ReqManRequirementRevision:
+                    change_summary: str):
     row = _scoped_requirement(db, organization_id, project_id, requirement_id)
-    if row.version != expected_version:
-        raise RequirementVersionConflict("Requirement was modified by another user; reload before retrying")
-    # The version compare-and-swap serializes revision commits for a requirement.
-    result = db.execute(
-        update(ReqManRequirement)
-        .where(
-            ReqManRequirement.id == requirement_id,
-            ReqManRequirement.organization_id == organization_id,
-            ReqManRequirement.project_id == project_id,
-            ReqManRequirement.version == expected_version,
-        )
-        .values(version=expected_version + 1, updated_by=actor,
-                updated_at=datetime.now(timezone.utc))
-    )
+    result = db.execute(update(ReqManRequirement).where(
+        ReqManRequirement.id == requirement_id,
+        ReqManRequirement.organization_id == organization_id,
+        ReqManRequirement.project_id == project_id,
+        ReqManRequirement.version == expected_version,
+    ).values(version=expected_version + 1, updated_by=actor,
+             updated_at=datetime.now(timezone.utc)))
     if result.rowcount != 1:
         db.rollback()
         raise RequirementVersionConflict("Requirement was modified by another user; reload before retrying")
-    previous = db.scalar(
-        select(ReqManRequirementRevision.revision_number)
-        .where(ReqManRequirementRevision.requirement_id == requirement_id)
-        .order_by(ReqManRequirementRevision.created_at.desc())
-        .limit(1)
-    )
+    previous = db.scalar(select(ReqManRequirementRevision.revision_number).where(
+        ReqManRequirementRevision.requirement_id == requirement_id
+    ).order_by(ReqManRequirementRevision.created_at.desc()).limit(1))
     try:
         next_major = int(previous.split(".", 1)[0]) + 1 if previous else 1
     except (ValueError, AttributeError) as exc:
         db.rollback()
         raise InvalidRevisionHistory("Existing revision numbering is not supported") from exc
     revision = ReqManRequirementRevision(
-        requirement_id=requirement_id,
-        revision_number=f"{next_major}.0",
-        content_snapshot=_snapshot(row),
-        change_summary=change_summary.strip(),
-        revision_state="Draft",
-        created_by=actor,
+        requirement_id=requirement_id, revision_number=f"{next_major}.0",
+        content_snapshot=_snapshot(row), change_summary=change_summary.strip(),
+        revision_state="Draft", created_by=actor,
     )
     db.add(revision)
     db.commit()
@@ -199,83 +271,56 @@ def create_revision(db: Session, *, organization_id: UUID, project_id: UUID,
 
 
 def list_revisions(db: Session, *, organization_id: UUID, project_id: UUID,
-                   requirement_id: UUID) -> list[ReqManRequirementRevision]:
+                   requirement_id: UUID):
     _scoped_requirement(db, organization_id, project_id, requirement_id)
-    return db.scalars(
-        select(ReqManRequirementRevision)
-        .join(ReqManRequirement, ReqManRequirement.id == ReqManRequirementRevision.requirement_id)
-        .where(
-            ReqManRequirement.organization_id == organization_id,
-            ReqManRequirement.project_id == project_id,
-            ReqManRequirement.id == requirement_id,
-        )
-        .order_by(ReqManRequirementRevision.created_at, ReqManRequirementRevision.revision_number)
-    ).all()
+    return db.scalars(select(ReqManRequirementRevision).join(
+        ReqManRequirement, ReqManRequirement.id == ReqManRequirementRevision.requirement_id
+    ).where(
+        ReqManRequirement.organization_id == organization_id,
+        ReqManRequirement.project_id == project_id,
+        ReqManRequirement.id == requirement_id,
+    ).order_by(ReqManRequirementRevision.created_at,
+               ReqManRequirementRevision.revision_number)).all()
 
 
 def list_identifiers(db: Session, *, organization_id: UUID, project_id: UUID,
-                     requirement_id: UUID) -> list[ReqManRequirementIdentifier]:
+                     requirement_id: UUID):
     _scoped_requirement(db, organization_id, project_id, requirement_id)
-    return db.scalars(
-        select(ReqManRequirementIdentifier)
-        .where(
-            ReqManRequirementIdentifier.organization_id == organization_id,
-            ReqManRequirementIdentifier.project_id == project_id,
-            ReqManRequirementIdentifier.requirement_id == requirement_id,
-        )
-        .order_by(ReqManRequirementIdentifier.created_at, ReqManRequirementIdentifier.identifier)
-    ).all()
+    return db.scalars(select(ReqManRequirementIdentifier).where(
+        ReqManRequirementIdentifier.organization_id == organization_id,
+        ReqManRequirementIdentifier.project_id == project_id,
+        ReqManRequirementIdentifier.requirement_id == requirement_id,
+    ).order_by(ReqManRequirementIdentifier.created_at,
+               ReqManRequirementIdentifier.identifier)).all()
 
 
-def promote_requirement_identifier(
-    db: Session, *, organization_id: UUID, project_id: UUID, requirement_id: UUID,
-    actor: str, expected_version: int, permanent_identifier: str,
-) -> ReqManRequirement:
+def promote_requirement_identifier(db: Session, *, organization_id: UUID, project_id: UUID,
+                                   requirement_id: UUID, actor: str, expected_version: int,
+                                   permanent_identifier: str):
     identifier = permanent_identifier.strip()
-    if not identifier:
-        raise ValueError("Permanent requirement identifier must not be blank")
+    if not identifier or len(identifier) > 200:
+        raise ValueError("Permanent requirement identifier must be non-blank and <= 200 characters")
     row = _scoped_requirement(db, organization_id, project_id, requirement_id)
-    if row.version != expected_version:
-        raise RequirementVersionConflict("Requirement was modified by another user; reload before retrying")
-    if identifier == row.primary_identifier:
-        raise ValueError("Permanent identifier is already the primary identifier")
-    # The identifier table's project-scoped unique constraint prevents collisions,
-    # while the requirement row's version compare-and-swap serializes promotion.
-    result = db.execute(
-        update(ReqManRequirement)
-        .where(
-            ReqManRequirement.id == requirement_id,
-            ReqManRequirement.organization_id == organization_id,
-            ReqManRequirement.project_id == project_id,
-            ReqManRequirement.version == expected_version,
-        )
-        .values(
-            primary_identifier=identifier,
-            version=expected_version + 1,
-            updated_by=actor,
-            updated_at=datetime.now(timezone.utc),
-        )
-    )
+    result = db.execute(update(ReqManRequirement).where(
+        ReqManRequirement.id == requirement_id,
+        ReqManRequirement.organization_id == organization_id,
+        ReqManRequirement.project_id == project_id,
+        ReqManRequirement.version == expected_version,
+    ).values(primary_identifier=identifier, version=expected_version + 1,
+             updated_by=actor, updated_at=datetime.now(timezone.utc)))
     if result.rowcount != 1:
         db.rollback()
         raise RequirementVersionConflict("Requirement was modified by another user; reload before retrying")
     try:
         db.add(ReqManRequirementIdentifier(
-            organization_id=organization_id,
-            project_id=project_id,
-            requirement_id=requirement_id,
-            identifier=identifier,
-            identifier_type="permanent",
-            is_primary=True,
-            created_by=actor,
+            organization_id=organization_id, project_id=project_id,
+            requirement_id=requirement_id, identifier=identifier,
+            identifier_type="permanent", is_primary=True, created_by=actor,
         ))
-        current_primary = db.scalars(
-            select(ReqManRequirementIdentifier).where(
-                ReqManRequirementIdentifier.requirement_id == requirement_id,
-                ReqManRequirementIdentifier.is_primary.is_(True),
-            )
-        ).all()
-        for alias in current_primary:
+        aliases = db.scalars(select(ReqManRequirementIdentifier).where(
+            ReqManRequirementIdentifier.requirement_id == requirement_id,
+            ReqManRequirementIdentifier.is_primary.is_(True))).all()
+        for alias in aliases:
             alias.is_primary = alias.identifier == identifier
         db.commit()
     except Exception:
