@@ -342,7 +342,7 @@ Increment 3A does not implement Req Man persistence, endpoints, Core EDM, relate
 
 ## 13. Open design points before 3B
 
-1. **Analysis revision selection:** Req Man must define whether the default is latest accepted, explicitly selected baseline revision, or configured policy. The provider contract requires the selection to be explicit but does not freeze the policy.
+1. **Analysis revision selection — decided:** Default to `current_working`. Req Man returns the current authoritative working content, including Draft/InReview changes. If no working content exists, its application service returns the effective current content according to Req Man lifecycle semantics. The provider captures the returned content and source ETag/version. If the working content has no immutable revision UUID, `ContextItem.revision` remains null and provenance records why; the provider must not invent one. An explicit revision reference, when supplied, must resolve exactly.
 2. **Draft content:** RS-RM-02 leaves open whether draft content is held on the Requirement row or in a Draft RequirementRevision. The provider must use the single authoritative representation selected by Req Man.
 3. **OPL expansion:** Confirm whether requirement context returns full OPL summaries or references only. The provider contract defaults to references to avoid unbounded context growth.
 4. **Stable identifier in execution input:** Increment 3B must decide whether Task input standardizes on UUID-only or accepts project-scoped human-readable aliases with resolution evidence. UUID is preferred.
@@ -350,4 +350,4 @@ Increment 3A does not implement Req Man persistence, endpoints, Core EDM, relate
 
 ---
 
-**End of draft contract**
+### 14. Decision record — current working content\n\nThe selected default is `current_working`, confirmed by the ReqStudio product owner on 2026-12-31. Requirement quality analysis must be possible before formal acceptance. The snapshot is the immutable evidence of the exact content analysed, even when the source working record is mutable and does not yet have a committed immutable revision.\n\n**End of draft contract**

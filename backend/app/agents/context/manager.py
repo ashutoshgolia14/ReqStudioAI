@@ -89,11 +89,15 @@ class ContextManager:
             for item in result.items:
                 if item.source_id != source_id:
                     raise ValueError("context source returned a mismatched source_id")
+                canonical_json(item.content)
                 items.append(item)
                 provenance.append({"source_id": source_id, "artifact_id": item.artifact_id,
                     "artifact_type": item.artifact_type, "revision": item.revision,
                     "retrieved_at": item.retrieved_at.isoformat(),
                     "source_version": result.source_version})
+            for source_evidence in result.provenance:
+                canonical_json(source_evidence)
+                provenance.append({"source_id": source_id, **source_evidence})
         return items, provenance
 
     @staticmethod

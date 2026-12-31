@@ -56,6 +56,7 @@ class ContextItem(ImmutableContract):
 class ContextSourceResult(ImmutableContract):
     items: tuple[ContextItem, ...] = ()
     source_version: str | None = None
+    provenance: tuple[dict[str, Any], ...] = ()
 
 class ContextExpansionRequest(ImmutableContract):
     snapshot_id: UUID
