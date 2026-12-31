@@ -1,0 +1,144 @@
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+
+from app.db import Base
+from app.models import Organization, Project
+from app.reqman.service import (
+    RequirementNotFoundError, RequirementVersionConflict,
+    create_requirement, create_revision, get_requirement, list_revisions,
+    update_requirement,
+)
+
+
+@pytest.fixture
+def db_scope():
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    with Session(engine) as db:
+        org = Organization(name="Org", slug="org", created_by_subject="owner")
+        db.add(org)
+        db.flush()
+        project = Project(
+            organization_id=org.id, name="Project", key="PRJ",
+            created_by_subject="owner",
+        )
+        db.add(project)
+        db.commit()
+        yield db, org, project
+    engine.dispose()
+
+
+def _create(db, org, project, identifier="REQ-001"):
+    return create_requirement(
+        db, organization_id=org.id, project_id=project.id, actor="engineer",
+        values={
+            "primary_identifier": identifier,
+            "requirement_type": "functional",
+            "source_type": "customer",
+            "engineering_level": "SYS",
+            "text": "The system shall detect obstacles.",
+            "derived": False,
+            "terminal": False,
+            "extension_attributes": {"priority": "high"},
+        },
+    )
+
+
+def test_create_requirement_assigns_stable_uuid_and_initial_working_version(db_scope):
+    db, org, project = db_scope
+    row = _create(db, org, project)
+
+    assert row.id is not None
+    assert row.primary_identifier == "REQ-001"
+    assert row.lifecycle_state == "Draft"
+    assert row.version == 1
+    assert row.created_by == "engineer"
+
+
+def test_update_requires_matching_version_and_increments_etag(db_scope):
+    db, org, project = db_scope
+    row = _create(db, org, project)
+
+    updated = update_requirement(
+        db, organization_id=org.id, project_id=project.id,
+        requirement_id=row.id, actor="engineer", expected_version=1,
+        values={"text": "The system shall detect and classify obstacles."},
+    )
+    assert updated.version == 2
+    assert updated.text == "The system shall detect and classify obstacles."
+
+    with pytest.raises(RequirementVersionConflict):
+        update_requirement(
+            db, organization_id=org.id, project_id=project.id,
+            requirement_id=row.id, actor="other", expected_version=1,
+            values={"text": "Stale update."},
+        )
+
+
+def test_revision_is_immutable_snapshot_of_current_working_content(db_scope):
+    db, org, project = db_scope
+    row = _create(db, org, project)
+    update_requirement(
+        db, organization_id=org.id, project_id=project.id,
+        requirement_id=row.id, actor="engineer", expected_version=1,
+        values={"text": "Updated working requirement."},
+    )
+
+    revision = create_revision(
+        db, organization_id=org.id, project_id=project.id,
+        requirement_id=row.id, actor="reviewer", expected_version=2,
+        change_summary="Capture reviewed working content",
+    )
+    assert revision.revision_number == "1.0"
+    assert revision.revision_state == "Draft"
+    assert revision.content_snapshot["text"] == "Updated working requirement."
+
+    update_requirement(
+        db, organization_id=org.id, project_id=project.id,
+        requirement_id=row.id, actor="engineer", expected_version=3,
+        values={"text": "Changed after revision."},
+    )
+    fetched = list_revisions(
+        db, organization_id=org.id, project_id=project.id, requirement_id=row.id
+    )
+    assert len(fetched) == 1
+    assert fetched[0].content_snapshot["text"] == "Updated working requirement."
+
+
+def test_revision_creation_checks_expected_version_and_advances_version(db_scope):
+    db, org, project = db_scope
+    row = _create(db, org, project)
+
+    with pytest.raises(RequirementVersionConflict):
+        create_revision(
+            db, organization_id=org.id, project_id=project.id,
+            requirement_id=row.id, actor="reviewer", expected_version=9,
+            change_summary="Stale revision request",
+        )
+
+    revision = create_revision(
+        db, organization_id=org.id, project_id=project.id,
+        requirement_id=row.id, actor="reviewer", expected_version=1,
+        change_summary="First snapshot",
+    )
+    current = get_requirement(
+        db, organization_id=org.id, project_id=project.id, requirement_id=row.id
+    )
+    assert revision.revision_number == "1.0"
+    assert current.version == 2
+
+
+def test_requirement_lookup_is_scoped_to_organization_and_project(db_scope):
+    db, org, project = db_scope
+    row = _create(db, org, project)
+    with pytest.raises(RequirementNotFoundError):
+        get_requirement(
+            db, organization_id=uuid4(), project_id=project.id, requirement_id=row.id
+        )
+    with pytest.raises(RequirementNotFoundError):
+        get_requirement(
+            db, organization_id=org.id, project_id=uuid4(), requirement_id=row.id
+        )
