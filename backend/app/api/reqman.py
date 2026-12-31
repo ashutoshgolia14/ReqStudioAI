@@ -50,6 +50,8 @@ def _expected_version(value: str | None) -> int:
 
 
 def _handle_service_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, PermissionError):
+        return HTTPException(status_code=403, detail=str(exc))
     if isinstance(exc, RequirementNotFoundError):
         return HTTPException(status_code=404, detail="Requirement not found")
     if isinstance(exc, RequirementVersionConflict):
