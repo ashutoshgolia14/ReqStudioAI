@@ -2,7 +2,7 @@
 
 **Artifact ID:** RS-RM-03  
 **Version:** 0.1  
-**Status:** Draft — Increment 3E requirement write foundation  
+**Status:** Draft — Increment 3F identifier and alias foundation  
 **Related:** RS-RM-01 Req Man Functional Specification v1.0; RS-RM-02 Req Man Domain Model and API Design v0.1; RS-AI-06 Req Man Context Provider Contract v0.1  
 **Target branch:** `feature/tenant-project-foundation`
 
@@ -123,3 +123,53 @@ The write-service tests cover requirement creation and stable UUID identity, wor
 - No OPL, relationship, traceability, analysis or quality finding persistence.
 - Revision numbering is a simple major counter and needs a governed policy before broader use.
 - PostgreSQL concurrency and transaction behaviour must be exercised in CI/integration tests; SQLite unit tests alone do not establish production concurrency guarantees.
+
+
+## 9. Identifier and alias foundation (Increment 3F)
+
+### 9.1 Identity model
+
+The immutable Req Man requirement UUID remains the authoritative internal identity. Human-readable identifiers are project-scoped names and aliases; they do not replace the UUID.
+
+A new `reqman_requirement_identifiers` registry stores:
+- Organization and project scope.
+- Requirement UUID.
+- Identifier value.
+- Identifier type: `temporary`, `permanent` or `legacy`.
+- Whether the identifier is the current primary identifier.
+- Creation actor and timestamp.
+
+Identifier values are unique within a project. Identifier values are retained as aliases when a requirement is promoted, so references using the former temporary identifier continue to resolve to the same requirement UUID. The current primary identifier remains on the requirement row for compatibility and display.
+
+### 9.2 Creation and promotion
+
+Requirement creation registers the supplied initial identifier as temporary by default. A caller may explicitly mark it permanent.
+
+Promotion is an explicit Req Man command. The caller supplies the permanent identifier and the current requirement ETag. The service:
+1. Checks project scope and expected version.
+2. Rejects a stale version or blank identifier.
+3. Registers the new permanent identifier under the same requirement UUID.
+4. Retains the old identifier as a non-primary alias.
+5. Updates the requirement's primary identifier and increments its version atomically.
+
+A project-scoped uniqueness constraint prevents an identifier from being assigned to another requirement. Promotion does not generate identifiers automatically; numbering/prefix allocation and its configuration policy remain a separate increment.
+
+### 9.3 API additions
+
+- `GET /{requirement_id}/identifiers`: list current and historical identifiers.
+- `POST /{requirement_id}/identifiers/promote`: promote a requirement using `If-Match` and a supplied permanent identifier.
+
+The context provider resolves UUIDs, current primary identifiers and registered aliases. The context payload returns the current primary identifier while provenance records the originally requested reference.
+
+### 9.4 Migration and verification
+
+Migration `0005_reqman_identifiers` creates the identifier registry and backfills existing primary identifiers as permanent identifiers without changing their values or requirement UUIDs.
+
+Tests cover initial temporary identifier registration, promotion, preservation of the temporary alias, stale promotion rejection, project-level duplicate rejection and context retrieval using a historical temporary alias.
+
+### 9.5 Remaining limitations
+
+- Automatic identifier generation, configurable prefixes/sequences and allocation concurrency are not implemented.
+- Identifier retirement, alias correction and controlled reuse are not implemented. Identifier values are not reused by this foundation.
+- Bulk import and conflict-resolution workflows are not implemented.
+- Alias uniqueness and promotion need PostgreSQL integration/concurrency verification before production readiness is claimed.
