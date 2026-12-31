@@ -216,6 +216,8 @@ class RequirementOut(BaseModel):
     organization_id: UUID
     project_id: UUID
     primary_identifier: str
+    review_responsible_subject: str | None
+    active_review_revision_id: UUID | None
     requirement_type: str
     source_type: str
     engineering_level: str
