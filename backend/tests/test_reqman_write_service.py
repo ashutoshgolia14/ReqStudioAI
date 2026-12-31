@@ -5,7 +5,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.db import Base
-from app.models import Organization, Project
+from app.models import Organization, Project, ProjectMembership
 from app.reqman.service import (
     RequirementNotFoundError, RequirementVersionConflict,
     create_requirement, create_revision, get_requirement, list_revisions,
@@ -31,7 +31,37 @@ def db_scope():
     engine.dispose()
 
 
+def _configure_lifecycle(db, org, project):
+    from app.reqman.service import set_lifecycle_policy
+    set_lifecycle_policy(
+        db, organization_id=org.id, project_id=project.id, actor="manager",
+        values={
+            "policy_id": "reqman.lifecycle.default", "policy_version": "1.0",
+            "enabled_states": ["Draft", "InReview", "Accepted", "Rejected", "Obsolete"],
+            "transitions": [
+                {"from_state": "Draft", "to_state": "InReview", "command": "submit",
+                 "roles": ["engineer"], "require_assigned_reviewer": True},
+                {"from_state": "Rejected", "to_state": "InReview", "command": "resubmit",
+                 "roles": ["engineer"], "require_assigned_reviewer": True},
+                {"from_state": "InReview", "to_state": "Accepted", "command": "accept",
+                 "roles": ["reviewer", "project_manager", "project_owner"]},
+                {"from_state": "InReview", "to_state": "Rejected", "command": "reject",
+                 "roles": ["reviewer", "project_manager", "project_owner"], "require_reason": True},
+                {"from_state": "Draft", "to_state": "Obsolete", "command": "obsolete",
+                 "roles": ["project_manager", "project_owner"], "require_reason": True},
+                {"from_state": "Rejected", "to_state": "Obsolete", "command": "obsolete",
+                 "roles": ["project_manager", "project_owner"], "require_reason": True},
+                {"from_state": "Accepted", "to_state": "Obsolete", "command": "obsolete",
+                 "roles": ["project_manager", "project_owner"], "require_reason": True},
+            ],
+            "allow_self_review": False, "editable_states": ["Draft", "Rejected"],
+            "reviewer_roles": ["reviewer", "project_manager", "project_owner"],
+        },
+    )
+
+
 def _create(db, org, project, identifier="REQ-001"):
+    _configure_lifecycle(db, org, project)
     return create_requirement(
         db, organization_id=org.id, project_id=project.id, actor="engineer",
         values={
@@ -362,3 +392,164 @@ def test_lifecycle_policy_schema_rejects_duplicate_and_disabled_transitions():
         RequirementLifecyclePolicyUpsert.model_validate({
             **base, "enabled_states": ["Draft", "Rejected"],
         })
+
+
+
+def test_submit_review_creates_immutable_active_revision_and_event(db_scope):
+    from app.reqman.service import assign_requirement_reviewer, submit_requirement_for_review
+    db, org, project = db_scope
+    reviewer = ProjectMembership(project_id=project.id, user_subject="reviewer-1", role="reviewer")
+    db.add(reviewer)
+    db.commit()
+    row = _create(db, org, project)
+    row = assign_requirement_reviewer(
+        db, organization_id=org.id, project_id=project.id, requirement_id=row.id,
+        actor="manager", expected_version=1, reviewer_subject="reviewer-1",
+    )
+    submitted, revision = submit_requirement_for_review(
+        db, organization_id=org.id, project_id=project.id, requirement_id=row.id,
+        actor="engineer", actor_role="engineer", expected_version=row.version,
+    )
+    assert submitted.lifecycle_state == "InReview"
+    assert submitted.active_review_revision_id == revision.id
+    assert submitted.version == 3
+    assert revision.revision_state == "InReview"
+    assert revision.content_snapshot["text"] == row.text
+
+
+def test_review_acceptance_targets_exact_active_revision_and_is_audited(db_scope):
+    from app.reqman.service import (
+        assign_requirement_reviewer, submit_requirement_for_review,
+        decide_requirement_review, list_lifecycle_events, list_review_decisions,
+    )
+    db, org, project = db_scope
+    db.add(ProjectMembership(project_id=project.id, user_subject="reviewer-1", role="reviewer"))
+    db.commit()
+    row = _create(db, org, project)
+    row = assign_requirement_reviewer(
+        db, organization_id=org.id, project_id=project.id, requirement_id=row.id,
+        actor="manager", expected_version=1, reviewer_subject="reviewer-1",
+    )
+    row, revision = submit_requirement_for_review(
+        db, organization_id=org.id, project_id=project.id, requirement_id=row.id,
+        actor="engineer", actor_role="engineer", expected_version=row.version,
+    )
+    accepted = decide_requirement_review(
+        db, organization_id=org.id, project_id=project.id, requirement_id=row.id,
+        actor="reviewer-1", actor_role="reviewer", expected_version=row.version,
+        revision_id=revision.id, decision="Accepted",
+    )
+    assert accepted.lifecycle_state == "Accepted"
+    assert accepted.version == row.version + 1
+    assert revision.revision_state == "Accepted"
+    assert revision.accepted_by == "reviewer-1"
+    assert len(list_review_decisions(
+        db, organization_id=org.id, project_id=project.id, requirement_id=row.id
+    )) == 1
+    events = list_lifecycle_events(
+        db, organization_id=org.id, project_id=project.id, requirement_id=row.id
+    )
+    assert [event.command for event in events] == ["submit", "accept"]
+
+
+def test_review_rejection_requires_rationale_and_allows_edit_and_resubmit(db_scope):
+    from app.reqman.service import (
+        assign_requirement_reviewer, submit_requirement_for_review,
+        decide_requirement_review, update_requirement,
+    )
+    db, org, project = db_scope
+    db.add(ProjectMembership(project_id=project.id, user_subject="reviewer-1", role="reviewer"))
+    db.commit()
+    row = _create(db, org, project)
+    row = assign_requirement_reviewer(
+        db, organization_id=org.id, project_id=project.id, requirement_id=row.id,
+        actor="manager", expected_version=1, reviewer_subject="reviewer-1",
+    )
+    row, revision = submit_requirement_for_review(
+        db, organization_id=org.id, project_id=project.id, requirement_id=row.id,
+        actor="engineer", actor_role="engineer", expected_version=row.version,
+    )
+    with pytest.raises(ValueError, match="rationale"):
+        decide_requirement_review(
+            db, organization_id=org.id, project_id=project.id, requirement_id=row.id,
+            actor="reviewer-1", actor_role="reviewer", expected_version=row.version,
+            revision_id=revision.id, decision="Rejected",
+        )
+    row = decide_requirement_review(
+        db, organization_id=org.id, project_id=project.id, requirement_id=row.id,
+        actor="reviewer-1", actor_role="reviewer", expected_version=row.version,
+        revision_id=revision.id, decision="Rejected", rationale="Insufficient verification criteria",
+    )
+    assert row.lifecycle_state == "Rejected"
+    updated = update_requirement(
+        db, organization_id=org.id, project_id=project.id, requirement_id=row.id,
+        actor="engineer", expected_version=row.version, values={"text": "Revised requirement."},
+    )
+    assert updated.version == row.version + 1
+    assert updated.text == "Revised requirement."
+
+
+def test_stale_review_decision_and_wrong_revision_are_rejected(db_scope):
+    from app.reqman.service import (
+        assign_requirement_reviewer, submit_requirement_for_review, decide_requirement_review,
+        RequirementVersionConflict,
+    )
+    db, org, project = db_scope
+    db.add(ProjectMembership(project_id=project.id, user_subject="reviewer-1", role="reviewer"))
+    db.commit()
+    row = _create(db, org, project)
+    row = assign_requirement_reviewer(
+        db, organization_id=org.id, project_id=project.id, requirement_id=row.id,
+        actor="manager", expected_version=1, reviewer_subject="reviewer-1",
+    )
+    row, revision = submit_requirement_for_review(
+        db, organization_id=org.id, project_id=project.id, requirement_id=row.id,
+        actor="engineer", actor_role="engineer", expected_version=row.version,
+    )
+    with pytest.raises(ValueError, match="active revision"):
+        decide_requirement_review(
+            db, organization_id=org.id, project_id=project.id, requirement_id=row.id,
+            actor="reviewer-1", actor_role="reviewer", expected_version=row.version,
+            revision_id=uuid4(), decision="Accepted",
+        )
+    decide_requirement_review(
+        db, organization_id=org.id, project_id=project.id, requirement_id=row.id,
+        actor="reviewer-1", actor_role="reviewer", expected_version=row.version,
+        revision_id=revision.id, decision="Accepted",
+    )
+    with pytest.raises(ValueError, match="active revision"):
+        decide_requirement_review(
+            db, organization_id=org.id, project_id=project.id, requirement_id=row.id,
+            actor="reviewer-1", actor_role="reviewer", expected_version=row.version,
+            revision_id=revision.id, decision="Accepted",
+        )
+
+
+def test_reviewer_assignment_rejects_non_reviewer_project_member(db_scope):
+    from app.reqman.service import assign_requirement_reviewer
+    db, org, project = db_scope
+    db.add(ProjectMembership(project_id=project.id, user_subject="viewer-1", role="viewer"))
+    db.commit()
+    row = _create(db, org, project)
+    with pytest.raises(ValueError, match="eligible project member"):
+        assign_requirement_reviewer(
+            db, organization_id=org.id, project_id=project.id, requirement_id=row.id,
+            actor="manager", expected_version=row.version, reviewer_subject="viewer-1",
+        )
+
+
+def test_obsolete_command_uses_policy_and_records_reason(db_scope):
+    from app.reqman.service import obsolete_requirement, list_lifecycle_events
+    db, org, project = db_scope
+    row = _create(db, org, project)
+    obsolete = obsolete_requirement(
+        db, organization_id=org.id, project_id=project.id, requirement_id=row.id,
+        actor="manager", actor_role="project_manager", expected_version=row.version,
+        rationale="Superseded by a consolidated system requirement",
+    )
+    assert obsolete.lifecycle_state == "Obsolete"
+    events = list_lifecycle_events(
+        db, organization_id=org.id, project_id=project.id, requirement_id=row.id
+    )
+    assert len(events) == 1
+    assert events[0].rationale.startswith("Superseded")
