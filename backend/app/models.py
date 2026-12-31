@@ -172,6 +172,45 @@ class AgentContextSnapshot(Base):
 
 
 
+class ReqManIdentifierPolicy(Base):
+    __tablename__ = "reqman_identifier_policies"
+    __table_args__ = (
+        UniqueConstraint("project_id", "namespace", name="uq_reqman_identifier_policy_project_namespace"),
+        CheckConstraint("start_at >= 1", name="ck_reqman_identifier_policy_start_positive"),
+        CheckConstraint("padding_width >= 0 AND padding_width <= 20", name="ck_reqman_identifier_policy_padding"),
+        CheckConstraint("identifier_type IN ('temporary', 'permanent')", name="ck_reqman_identifier_policy_type"),
+        Index("ix_reqman_identifier_policy_project", "project_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False)
+    project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id", ondelete="RESTRICT"), nullable=False)
+    namespace: Mapped[str] = mapped_column(String(80), nullable=False, default="requirement")
+    prefix: Mapped[str | None] = mapped_column(String(80))
+    separator: Mapped[str] = mapped_column(String(10), nullable=False, default="-")
+    suffix: Mapped[str | None] = mapped_column(String(80))
+    start_at: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    padding_width: Mapped[int] = mapped_column(Integer, nullable=False, default=4)
+    identifier_type: Mapped[str] = mapped_column(String(20), nullable=False, default="temporary")
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    updated_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
+
+
+class ReqManIdentifierSequence(Base):
+    __tablename__ = "reqman_identifier_sequences"
+    __table_args__ = (
+        UniqueConstraint("project_id", "namespace", name="uq_reqman_identifier_sequence_project_namespace"),
+        CheckConstraint("next_value >= 1", name="ck_reqman_identifier_sequence_positive"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False)
+    project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id", ondelete="RESTRICT"), nullable=False)
+    namespace: Mapped[str] = mapped_column(String(80), nullable=False)
+    next_value: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
 class ReqManRequirement(Base):
     """Req Man-owned current working requirement content and stable identity."""
 
