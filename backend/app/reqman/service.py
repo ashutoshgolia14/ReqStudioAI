@@ -5,7 +5,9 @@ from uuid import UUID
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from app.models import Project, ReqManRequirement, ReqManRequirementRevision
+from app.models import (
+    Project, ReqManRequirement, ReqManRequirementIdentifier, ReqManRequirementRevision,
+)
 
 
 class RequirementNotFoundError(LookupError):
@@ -17,6 +19,10 @@ class RequirementVersionConflict(RuntimeError):
 
 
 class InvalidRevisionHistory(RuntimeError):
+    pass
+
+
+class RequirementIdentifierConflict(RuntimeError):
     pass
 
 
@@ -85,6 +91,16 @@ def create_requirement(db: Session, *, organization_id: UUID, project_id: UUID,
         lifecycle_state="Draft", version=1, created_by=actor, updated_by=actor,
     )
     db.add(row)
+    db.flush()
+    db.add(ReqManRequirementIdentifier(
+        organization_id=organization_id,
+        project_id=project_id,
+        requirement_id=row.id,
+        identifier=identifier,
+        identifier_type=values.get("identifier_type", "temporary"),
+        is_primary=True,
+        created_by=actor,
+    ))
     db.commit()
     db.refresh(row)
     return row
@@ -195,3 +211,74 @@ def list_revisions(db: Session, *, organization_id: UUID, project_id: UUID,
         )
         .order_by(ReqManRequirementRevision.created_at, ReqManRequirementRevision.revision_number)
     ).all()
+
+
+def list_identifiers(db: Session, *, organization_id: UUID, project_id: UUID,
+                     requirement_id: UUID) -> list[ReqManRequirementIdentifier]:
+    _scoped_requirement(db, organization_id, project_id, requirement_id)
+    return db.scalars(
+        select(ReqManRequirementIdentifier)
+        .where(
+            ReqManRequirementIdentifier.organization_id == organization_id,
+            ReqManRequirementIdentifier.project_id == project_id,
+            ReqManRequirementIdentifier.requirement_id == requirement_id,
+        )
+        .order_by(ReqManRequirementIdentifier.created_at, ReqManRequirementIdentifier.identifier)
+    ).all()
+
+
+def promote_requirement_identifier(
+    db: Session, *, organization_id: UUID, project_id: UUID, requirement_id: UUID,
+    actor: str, expected_version: int, permanent_identifier: str,
+) -> ReqManRequirement:
+    identifier = permanent_identifier.strip()
+    if not identifier:
+        raise ValueError("Permanent requirement identifier must not be blank")
+    row = _scoped_requirement(db, organization_id, project_id, requirement_id)
+    if row.version != expected_version:
+        raise RequirementVersionConflict("Requirement was modified by another user; reload before retrying")
+    if identifier == row.primary_identifier:
+        raise ValueError("Permanent identifier is already the primary identifier")
+    # The identifier table's project-scoped unique constraint prevents collisions,
+    # while the requirement row's version compare-and-swap serializes promotion.
+    result = db.execute(
+        update(ReqManRequirement)
+        .where(
+            ReqManRequirement.id == requirement_id,
+            ReqManRequirement.organization_id == organization_id,
+            ReqManRequirement.project_id == project_id,
+            ReqManRequirement.version == expected_version,
+        )
+        .values(
+            primary_identifier=identifier,
+            version=expected_version + 1,
+            updated_by=actor,
+            updated_at=datetime.now(timezone.utc),
+        )
+    )
+    if result.rowcount != 1:
+        db.rollback()
+        raise RequirementVersionConflict("Requirement was modified by another user; reload before retrying")
+    try:
+        db.add(ReqManRequirementIdentifier(
+            organization_id=organization_id,
+            project_id=project_id,
+            requirement_id=requirement_id,
+            identifier=identifier,
+            identifier_type="permanent",
+            is_primary=True,
+            created_by=actor,
+        ))
+        current_primary = db.scalars(
+            select(ReqManRequirementIdentifier).where(
+                ReqManRequirementIdentifier.requirement_id == requirement_id,
+                ReqManRequirementIdentifier.is_primary.is_(True),
+            )
+        ).all()
+        for alias in current_primary:
+            alias.is_primary = alias.identifier == identifier
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return _scoped_requirement(db, organization_id, project_id, requirement_id)
