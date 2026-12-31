@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 
@@ -51,6 +51,12 @@ class RequirementCreate(BaseModel):
     verification_status: str | None = Field(default=None, max_length=100)
     quality_review_status: str | None = Field(default=None, max_length=100)
     extension_attributes: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def validate_identifier_selection(self):
+        if bool(self.primary_identifier) == self.generate_identifier:
+            raise ValueError("Provide exactly one of primary_identifier or generate_identifier")
+        return self
 
 
 class RequirementIdentifierPromotion(BaseModel):
