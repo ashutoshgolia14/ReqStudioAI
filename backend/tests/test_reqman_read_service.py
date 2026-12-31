@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.db import Base
 from app.models import (
     Organization, OrganizationMembership, Project, ProjectMembership,
-    ReqManRequirement, ReqManRequirementRevision,
+    ReqManRequirement, ReqManRequirementIdentifier, ReqManRequirementRevision,
 )
 from app.agents.context.reqman import (
     RequirementAccessDenied, RequirementNotFound, RequirementRevisionNotFound,
@@ -162,3 +162,25 @@ def test_reader_rejects_malformed_explicit_revision_snapshot(reqman_db):
 
     with pytest.raises(Exception, match="revision snapshot is incomplete"):
         _read(db, org, project, str(requirement.id), str(malformed.id))
+
+
+def test_reader_resolves_temporary_alias_after_permanent_promotion(reqman_db):
+    db, org, project, requirement, _ = reqman_db
+    db.add_all([
+        ReqManRequirementIdentifier(
+            organization_id=org.id, project_id=project.id,
+            requirement_id=requirement.id, identifier="TMP-REQ-001",
+            identifier_type="temporary", is_primary=False, created_by="engineer",
+        ),
+        ReqManRequirementIdentifier(
+            organization_id=org.id, project_id=project.id,
+            requirement_id=requirement.id, identifier="SYS-REQ-0042",
+            identifier_type="permanent", is_primary=True, created_by="manager",
+        ),
+    ])
+    requirement.primary_identifier = "SYS-REQ-0042"
+    db.commit()
+
+    record = _read(db, org, project, "TMP-REQ-001")
+    assert record.requirement_id == requirement.id
+    assert record.primary_identifier == "SYS-REQ-0042"
