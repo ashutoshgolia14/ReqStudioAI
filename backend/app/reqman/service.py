@@ -7,8 +7,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models import (
-    Project, ReqManIdentifierPolicy, ReqManIdentifierSequence, ReqManLifecyclePolicy,
-    ReqManRequirement, ReqManRequirementIdentifier, ReqManRequirementRevision,
+    Project, ProjectMembership, ReqManIdentifierPolicy, ReqManIdentifierSequence,
+    ReqManLifecyclePolicy, ReqManRequirement, ReqManRequirementIdentifier,
+    ReqManRequirementRevision, ReqManRequirementLifecycleEvent,
+    ReqManRequirementReviewDecision,
 )
 
 
@@ -206,6 +208,9 @@ def get_requirement(db: Session, *, organization_id: UUID, project_id: UUID,
 def update_requirement(db: Session, *, organization_id: UUID, project_id: UUID,
                        requirement_id: UUID, actor: str, expected_version: int,
                        values: dict):
+    row = _scoped_requirement(db, organization_id, project_id, requirement_id)
+    if row.lifecycle_state not in _editable_states(db, organization_id, project_id):
+        raise ValueError("Requirement content is not editable in its current lifecycle state")
     changes = {k: v for k, v in values.items() if k in MUTABLE_FIELDS}
     non_nullable = {"requirement_type", "source_type", "engineering_level", "text",
                     "derived", "terminal", "extension_attributes"}
@@ -369,3 +374,251 @@ def set_lifecycle_policy(db: Session, *, organization_id: UUID, project_id: UUID
     db.commit()
     db.refresh(row)
     return row
+
+def _lifecycle_policy_data(db, organization_id, project_id):
+    policy = get_lifecycle_policy(db, organization_id=organization_id, project_id=project_id)
+    if policy is None:
+        raise ValueError("Lifecycle policy is not configured for this project")
+    return policy, policy.policy_data or {}
+
+
+def _editable_states(db, organization_id, project_id):
+    _, data = _lifecycle_policy_data(db, organization_id, project_id)
+    return set(data.get("editable_states", []))
+
+
+def _transition(db, organization_id, project_id, from_state, command):
+    policy, data = _lifecycle_policy_data(db, organization_id, project_id)
+    matches = [item for item in data.get("transitions", [])
+               if item.get("from_state") == from_state and item.get("command") == command]
+    if len(matches) != 1:
+        raise ValueError(f"Lifecycle command '{command}' is not configured from state '{from_state}'")
+    transition = matches[0]
+    if transition.get("to_state") not in set(data.get("enabled_states", [])):
+        raise ValueError("Lifecycle policy references a disabled target state")
+    return policy, data, transition
+
+
+def _require_transition_role(transition, actor_role):
+    if actor_role not in set(transition.get("roles", [])) and actor_role != "org_admin":
+        raise PermissionError("Role is not authorized for this lifecycle command")
+
+
+def _next_revision_number(db, requirement_id):
+    previous = db.scalar(select(ReqManRequirementRevision.revision_number).where(
+        ReqManRequirementRevision.requirement_id == requirement_id
+    ).order_by(ReqManRequirementRevision.created_at.desc()).limit(1))
+    try:
+        major = int(previous.split(".", 1)[0]) + 1 if previous else 1
+    except (ValueError, AttributeError) as exc:
+        raise InvalidRevisionHistory("Existing revision numbering is not supported") from exc
+    return f"{major}.0"
+
+
+def _append_lifecycle_event(db, *, row, command, from_state, to_state, actor,
+                            reviewer, rationale, policy, version_before, revision_id=None):
+    event = ReqManRequirementLifecycleEvent(
+        organization_id=row.organization_id, project_id=row.project_id,
+        requirement_id=row.id, revision_id=revision_id, command=command,
+        from_state=from_state, to_state=to_state, actor_subject=actor,
+        reviewer_subject=reviewer, rationale=rationale,
+        policy_id=policy.policy_id, policy_version=policy.policy_version,
+        version_before=version_before, version_after=version_before + 1,
+    )
+    db.add(event)
+    return event
+
+
+def assign_requirement_reviewer(db: Session, *, organization_id: UUID, project_id: UUID,
+                                requirement_id: UUID, actor: str, expected_version: int,
+                                reviewer_subject: str | None):
+    row = _scoped_requirement(db, organization_id, project_id, requirement_id)
+    editable = _editable_states(db, organization_id, project_id)
+    if row.lifecycle_state not in editable:
+        raise ValueError("Reviewer assignment can only change in an editable lifecycle state")
+    if reviewer_subject:
+        member = db.scalar(select(ProjectMembership).where(
+            ProjectMembership.project_id == project_id,
+            ProjectMembership.user_subject == reviewer_subject,
+        ))
+        if member is None or member.role not in {"reviewer", "project_manager", "project_owner"}:
+            raise ValueError("Assigned reviewer must be an eligible project member")
+    result = db.execute(update(ReqManRequirement).where(
+        ReqManRequirement.id == requirement_id,
+        ReqManRequirement.organization_id == organization_id,
+        ReqManRequirement.project_id == project_id,
+        ReqManRequirement.version == expected_version,
+        ReqManRequirement.lifecycle_state.in_(editable),
+    ).values(review_responsible_subject=reviewer_subject,
+             version=expected_version + 1, updated_by=actor,
+             updated_at=datetime.now(timezone.utc)))
+    if result.rowcount != 1:
+        db.rollback()
+        raise RequirementVersionConflict("Requirement was modified or is no longer editable")
+    db.commit()
+    return _scoped_requirement(db, organization_id, project_id, requirement_id)
+
+
+def submit_requirement_for_review(db: Session, *, organization_id: UUID, project_id: UUID,
+                                  requirement_id: UUID, actor: str, actor_role: str,
+                                  expected_version: int, change_summary: str | None = None):
+    row = _scoped_requirement(db, organization_id, project_id, requirement_id)
+    command = "submit" if row.lifecycle_state == "Draft" else "resubmit"
+    policy, data, transition = _transition(db, organization_id, project_id, row.lifecycle_state, command)
+    _require_transition_role(transition, actor_role)
+    reviewer = row.review_responsible_subject
+    if transition.get("require_assigned_reviewer", True) and not reviewer:
+        raise ValueError("A reviewer must be assigned before submission")
+    if reviewer == actor and not data.get("allow_self_review", False):
+        raise PermissionError("Self-review is not permitted by the project policy")
+    result = db.execute(update(ReqManRequirement).where(
+        ReqManRequirement.id == requirement_id,
+        ReqManRequirement.organization_id == organization_id,
+        ReqManRequirement.project_id == project_id,
+        ReqManRequirement.version == expected_version,
+        ReqManRequirement.lifecycle_state == row.lifecycle_state,
+    ).values(lifecycle_state=transition["to_state"], version=expected_version + 1,
+             updated_by=actor, updated_at=datetime.now(timezone.utc)))
+    if result.rowcount != 1:
+        db.rollback()
+        raise RequirementVersionConflict("Requirement was modified by another user; reload before retrying")
+    revision = ReqManRequirementRevision(
+        requirement_id=requirement_id, revision_number=_next_revision_number(db, requirement_id),
+        content_snapshot=_snapshot(row),
+        change_summary=(change_summary or f"Submitted for review by {actor}").strip(),
+        revision_state="InReview", created_by=actor,
+    )
+    db.add(revision)
+    db.flush()
+    db.execute(update(ReqManRequirement).where(
+        ReqManRequirement.id == requirement_id
+    ).values(active_review_revision_id=revision.id))
+    _append_lifecycle_event(
+        db, row=row, command=command, from_state=row.lifecycle_state,
+        to_state=transition["to_state"], actor=actor, reviewer=reviewer,
+        rationale=change_summary, policy=policy, version_before=expected_version,
+        revision_id=revision.id,
+    )
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    db.refresh(revision)
+    return _scoped_requirement(db, organization_id, project_id, requirement_id), revision
+
+
+def decide_requirement_review(db: Session, *, organization_id: UUID, project_id: UUID,
+                              requirement_id: UUID, actor: str, actor_role: str,
+                              expected_version: int, revision_id: UUID,
+                              decision: str, rationale: str | None = None):
+    row = _scoped_requirement(db, organization_id, project_id, requirement_id)
+    if row.lifecycle_state != "InReview" or row.active_review_revision_id != revision_id:
+        raise ValueError("Decision must target the active revision of an InReview requirement")
+    if decision not in {"Accepted", "Rejected"}:
+        raise ValueError("Review decision must be Accepted or Rejected")
+    command = "accept" if decision == "Accepted" else "reject"
+    policy, data, transition = _transition(db, organization_id, project_id, "InReview", command)
+    reviewer = row.review_responsible_subject
+    if actor != reviewer:
+        _require_transition_role(transition, actor_role)
+    if actor == row.created_by and not data.get("allow_self_review", False):
+        raise PermissionError("Self-review is not permitted by the project policy")
+    if transition.get("require_assigned_reviewer", False) and actor != reviewer:
+        raise PermissionError("Only the assigned reviewer may decide this review")
+    if transition.get("require_reason", decision == "Rejected") and not (rationale or "").strip():
+        raise ValueError("A non-blank rationale is required")
+    revision = db.scalar(select(ReqManRequirementRevision).where(
+        ReqManRequirementRevision.id == revision_id,
+        ReqManRequirementRevision.requirement_id == requirement_id,
+    ))
+    if revision is None or revision.revision_state != "InReview":
+        raise ValueError("Active review revision is unavailable or already decided")
+    result = db.execute(update(ReqManRequirement).where(
+        ReqManRequirement.id == requirement_id,
+        ReqManRequirement.organization_id == organization_id,
+        ReqManRequirement.project_id == project_id,
+        ReqManRequirement.version == expected_version,
+        ReqManRequirement.lifecycle_state == "InReview",
+        ReqManRequirement.active_review_revision_id == revision_id,
+    ).values(lifecycle_state=transition["to_state"], version=expected_version + 1,
+             updated_by=actor, updated_at=datetime.now(timezone.utc)))
+    if result.rowcount != 1:
+        db.rollback()
+        raise RequirementVersionConflict("Requirement was modified by another user; reload before retrying")
+    now = datetime.now(timezone.utc)
+    revision.revision_state = decision
+    if decision == "Accepted":
+        revision.accepted_by = actor
+        revision.accepted_at = now
+    db.add(ReqManRequirementReviewDecision(
+        organization_id=organization_id, project_id=project_id,
+        requirement_id=requirement_id, revision_id=revision_id,
+        decision=decision, reviewer_subject=actor,
+        rationale=(rationale or "").strip() or None,
+        policy_id=policy.policy_id, policy_version=policy.policy_version,
+        version_before=expected_version, version_after=expected_version + 1,
+    ))
+    _append_lifecycle_event(
+        db, row=row, command=command, from_state="InReview",
+        to_state=transition["to_state"], actor=actor, reviewer=reviewer,
+        rationale=rationale, policy=policy, version_before=expected_version,
+        revision_id=revision_id,
+    )
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise RequirementVersionConflict("A review decision already exists for this revision") from exc
+    return _scoped_requirement(db, organization_id, project_id, requirement_id)
+
+
+def obsolete_requirement(db: Session, *, organization_id: UUID, project_id: UUID,
+                         requirement_id: UUID, actor: str, actor_role: str,
+                         expected_version: int, rationale: str):
+    row = _scoped_requirement(db, organization_id, project_id, requirement_id)
+    policy, _, transition = _transition(db, organization_id, project_id, row.lifecycle_state, "obsolete")
+    _require_transition_role(transition, actor_role)
+    if transition.get("require_reason", True) and not rationale.strip():
+        raise ValueError("A non-blank obsolescence rationale is required")
+    result = db.execute(update(ReqManRequirement).where(
+        ReqManRequirement.id == requirement_id,
+        ReqManRequirement.organization_id == organization_id,
+        ReqManRequirement.project_id == project_id,
+        ReqManRequirement.version == expected_version,
+        ReqManRequirement.lifecycle_state == row.lifecycle_state,
+    ).values(lifecycle_state=transition["to_state"], version=expected_version + 1,
+             updated_by=actor, updated_at=datetime.now(timezone.utc)))
+    if result.rowcount != 1:
+        db.rollback()
+        raise RequirementVersionConflict("Requirement was modified by another user; reload before retrying")
+    _append_lifecycle_event(
+        db, row=row, command="obsolete", from_state=row.lifecycle_state,
+        to_state=transition["to_state"], actor=actor,
+        reviewer=row.review_responsible_subject, rationale=rationale,
+        policy=policy, version_before=expected_version,
+    )
+    db.commit()
+    return _scoped_requirement(db, organization_id, project_id, requirement_id)
+
+
+def list_lifecycle_events(db: Session, *, organization_id: UUID, project_id: UUID,
+                          requirement_id: UUID):
+    _scoped_requirement(db, organization_id, project_id, requirement_id)
+    return db.scalars(select(ReqManRequirementLifecycleEvent).where(
+        ReqManRequirementLifecycleEvent.organization_id == organization_id,
+        ReqManRequirementLifecycleEvent.project_id == project_id,
+        ReqManRequirementLifecycleEvent.requirement_id == requirement_id,
+    ).order_by(ReqManRequirementLifecycleEvent.created_at,
+               ReqManRequirementLifecycleEvent.id)).all()
+
+
+def list_review_decisions(db: Session, *, organization_id: UUID, project_id: UUID,
+                          requirement_id: UUID):
+    _scoped_requirement(db, organization_id, project_id, requirement_id)
+    return db.scalars(select(ReqManRequirementReviewDecision).where(
+        ReqManRequirementReviewDecision.organization_id == organization_id,
+        ReqManRequirementReviewDecision.project_id == project_id,
+        ReqManRequirementReviewDecision.requirement_id == requirement_id,
+    ).order_by(ReqManRequirementReviewDecision.created_at,
+               ReqManRequirementReviewDecision.id)).all()
