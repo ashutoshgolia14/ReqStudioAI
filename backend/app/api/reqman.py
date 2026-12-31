@@ -11,12 +11,14 @@ from app.db import get_db
 from app.reqman.schemas import (
     RequirementCreate, RequirementIdentifierOut, RequirementIdentifierPromotion,
     RequirementIdentifierPolicyOut, RequirementIdentifierPolicyUpsert,
+    RequirementLifecyclePolicyOut, RequirementLifecyclePolicyUpsert,
     RequirementOut, RequirementRevisionCreate, RequirementRevisionOut, RequirementUpdate,
 )
 from app.reqman.service import (
     InvalidRevisionHistory, RequirementNotFoundError, RequirementVersionConflict,
     create_requirement, create_revision, get_requirement, list_identifiers, list_revisions,
-    get_identifier_policy, promote_requirement_identifier, set_identifier_policy, update_requirement,
+    get_identifier_policy, get_lifecycle_policy, promote_requirement_identifier,
+    set_identifier_policy, set_lifecycle_policy, update_requirement,
 )
 
 router = APIRouter(
@@ -103,6 +105,37 @@ def set_requirement_identifier_policy_endpoint(
         return set_identifier_policy(
             db, organization_id=organization_id, project_id=project_id,
             actor=user.subject, values=values,
+        )
+    except Exception as exc:
+        raise _handle_service_error(exc) from exc
+
+
+@router.get("/lifecycle-policy", response_model=RequirementLifecyclePolicyOut)
+def get_requirement_lifecycle_policy_endpoint(
+    organization_id: UUID, project_id: UUID, user: CurrentUser,
+    db: Session = Depends(get_db),
+):
+    require_project_role(db, user, organization_id, project_id)
+    policy = get_lifecycle_policy(
+        db, organization_id=organization_id, project_id=project_id
+    )
+    if policy is None:
+        raise HTTPException(status_code=404, detail="Lifecycle policy not configured")
+    return policy
+
+
+@router.put("/lifecycle-policy", response_model=RequirementLifecyclePolicyOut)
+def set_requirement_lifecycle_policy_endpoint(
+    organization_id: UUID, project_id: UUID, payload: RequirementLifecyclePolicyUpsert,
+    user: CurrentUser, db: Session = Depends(get_db),
+):
+    require_project_role(
+        db, user, organization_id, project_id, {"project_owner", "project_manager"}
+    )
+    try:
+        return set_lifecycle_policy(
+            db, organization_id=organization_id, project_id=project_id,
+            actor=user.subject, values=payload.model_dump(),
         )
     except Exception as exc:
         raise _handle_service_error(exc) from exc
