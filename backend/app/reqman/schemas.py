@@ -7,6 +7,122 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 
+LifecycleState = Literal["Draft", "InReview", "Accepted", "Rejected", "Obsolete"]
+LifecycleCommand = Literal["submit", "resubmit", "accept", "reject", "obsolete"]
+ProjectRole = Literal["project_owner", "project_manager", "engineer", "reviewer"]
+
+
+class LifecycleTransitionPolicy(BaseModel):
+    from_state: LifecycleState
+    to_state: LifecycleState
+    command: LifecycleCommand
+    roles: list[ProjectRole] = Field(min_length=1)
+    require_assigned_reviewer: bool = False
+    require_reason: bool = False
+
+
+class RequirementLifecyclePolicyUpsert(BaseModel):
+    policy_id: str = Field(default="reqman.lifecycle.default", min_length=1, max_length=200)
+    policy_version: str = Field(default="1.0", min_length=1, max_length=64)
+    enabled_states: list[LifecycleState] = Field(
+        default_factory=lambda: ["Draft", "InReview", "Accepted", "Rejected", "Obsolete"],
+        min_length=2,
+    )
+    transitions: list[LifecycleTransitionPolicy] = Field(min_length=1)
+    allow_self_review: bool = False
+    editable_states: list[LifecycleState] = Field(default_factory=lambda: ["Draft", "Rejected"])
+    reviewer_roles: list[ProjectRole] = Field(
+        default_factory=lambda: ["reviewer", "project_manager", "project_owner"],
+        min_length=1,
+    )
+
+    @model_validator(mode="after")
+    def validate_policy(self):
+        if len(set(self.enabled_states)) != len(self.enabled_states):
+            raise ValueError("enabled_states must be unique")
+        if len(set(self.editable_states)) != len(self.editable_states):
+            raise ValueError("editable_states must be unique")
+        seen = set()
+        for transition in self.transitions:
+            if transition.from_state not in self.enabled_states or transition.to_state not in self.enabled_states:
+                raise ValueError("Transition states must be enabled by the policy")
+            if transition.from_state == transition.to_state:
+                raise ValueError("Lifecycle self-transitions are not supported")
+            key = (transition.from_state, transition.to_state, transition.command)
+            if key in seen:
+                raise ValueError("Duplicate lifecycle transition")
+            seen.add(key)
+        return self
+
+
+class RequirementLifecyclePolicyOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    organization_id: UUID
+    project_id: UUID
+    policy_id: str
+    policy_version: str
+    policy_data: dict[str, Any]
+    updated_by: str
+    updated_at: datetime
+
+
+class RequirementReviewerAssignment(BaseModel):
+    reviewer_subject: str | None
+
+
+class RequirementReviewDecisionCreate(BaseModel):
+    revision_id: UUID
+    decision: Literal["Accepted", "Rejected"]
+    rationale: str | None = Field(default=None, max_length=4000)
+
+    @model_validator(mode="after")
+    def require_rejection_reason(self):
+        if self.decision == "Rejected" and not (self.rationale or "").strip():
+            raise ValueError("A rejection rationale is required")
+        return self
+
+
+class RequirementObsoleteCommand(BaseModel):
+    rationale: str = Field(min_length=1, max_length=4000)
+
+
+class RequirementLifecycleEventOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    requirement_id: UUID
+    revision_id: UUID | None
+    command: str
+    from_state: str
+    to_state: str
+    actor_subject: str
+    reviewer_subject: str | None
+    rationale: str | None
+    policy_id: str
+    policy_version: str
+    version_before: int
+    version_after: int
+    created_at: datetime
+
+
+class RequirementReviewDecisionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    requirement_id: UUID
+    revision_id: UUID
+    decision: str
+    reviewer_subject: str
+    rationale: str | None
+    policy_id: str
+    policy_version: str
+    version_before: int
+    version_after: int
+    created_at: datetime
+
+
 class RequirementIdentifierPolicyUpsert(BaseModel):
     namespace: str = Field(default="requirement", min_length=1, max_length=80, pattern=r"^[A-Za-z0-9_-]+$")
     prefix: str | None = Field(default=None, max_length=80)
