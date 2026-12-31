@@ -2,11 +2,11 @@
 from datetime import datetime, timezone
 from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import select, update\nfrom sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models import (
-    Project, ReqManRequirement, ReqManRequirementIdentifier, ReqManRequirementRevision,
+    Project, ReqManIdentifierPolicy, ReqManIdentifierSequence, ReqManRequirement,\n    ReqManRequirementIdentifier, ReqManRequirementRevision,
 )
 
 
