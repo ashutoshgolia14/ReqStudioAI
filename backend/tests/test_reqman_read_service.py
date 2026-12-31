@@ -128,3 +128,37 @@ def test_requirement_lookup_is_project_scoped(reqman_db):
     record = _read(db, org, project, "REQ-001")
     assert record.requirement_id == requirement.id
     assert record.project_id == project.id
+
+
+
+def test_reader_rejects_requirement_with_mismatched_tenant_and_project(reqman_db):
+    db, org, project, _, _ = reqman_db
+    other_org = Organization(name="Other Org", slug="other-org", created_by_subject="owner")
+    db.add(other_org)
+    db.flush()
+    malformed = ReqManRequirement(
+        organization_id=other_org.id, project_id=project.id,
+        primary_identifier="REQ-CROSS-TENANT", requirement_type="functional",
+        source_type="customer", engineering_level="SYS",
+        text="This row has a tenant/project mismatch.",
+        created_by="engineer", updated_by="engineer",
+    )
+    db.add(malformed)
+    db.commit()
+
+    with pytest.raises(RequirementNotFound):
+        _read(db, org, project, "REQ-CROSS-TENANT")
+
+
+def test_reader_rejects_malformed_explicit_revision_snapshot(reqman_db):
+    db, org, project, requirement, _ = reqman_db
+    malformed = ReqManRequirementRevision(
+        requirement_id=requirement.id, revision_number="2.0",
+        content_snapshot={"text": "Incomplete revision"},
+        revision_state="Accepted", created_by="engineer",
+    )
+    db.add(malformed)
+    db.commit()
+
+    with pytest.raises(Exception, match="revision snapshot is incomplete"):
+        _read(db, org, project, str(requirement.id), str(malformed.id))
