@@ -173,3 +173,24 @@ Tests cover initial temporary identifier registration, promotion, preservation o
 - Identifier retirement, alias correction and controlled reuse are not implemented. Identifier values are not reused by this foundation.
 - Bulk import and conflict-resolution workflows are not implemented.
 - Alias uniqueness and promotion need PostgreSQL integration/concurrency verification before production readiness is claimed.
+
+
+## 10. Configurable identifier allocation (Increment 3G)
+
+A separate draft design baseline is recorded in `docs/architecture/ReqMan_Identifier_Allocation_Policy_v0.1.md`.
+
+The implementation adds project-scoped identifier policies and named sequence namespaces:
+- A project policy defines namespace, prefix, separator, suffix, starting value, minimum zero-padding width, identifier type and enabled state.
+- Policy updates affect future allocations only. Existing identifiers and aliases remain unchanged.
+- Sequences are independent per project and namespace.
+- Manual identifiers remain supported; generated identifiers are explicitly requested during requirement creation.
+- Generated identifiers are registered through the existing alias registry.
+- The sequence counter is persisted and locked during allocation; sequence gaps are acceptable.
+
+API:
+- GET/PUT `/organizations/{organization_id}/projects/{project_id}/requirements/identifier-policy`
+- Requirement creation accepts `generate_identifier=true` instead of `primary_identifier`.
+
+The initial policy is explicit per project. Projects without a configured enabled policy cannot request generated identifiers. A future Config Manager integration may provide hierarchical policy resolution behind the same Req Man policy contract.
+
+Verification currently includes unit tests for formatting, sequence increment, namespace separation, generated requirement creation and missing policy. PostgreSQL multi-worker concurrency and API authorization/E2E coverage remain required before production readiness.
