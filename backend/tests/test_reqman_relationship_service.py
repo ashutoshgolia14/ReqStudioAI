@@ -13,6 +13,8 @@ from app.reqman.service import (
     deactivate_requirement_relationship,
     list_requirement_relationships,
     set_relationship_registry,
+    traverse_requirement_traceability, build_traceability_matrix,
+    detect_requirement_orphans, analyze_requirement_impact,
 )
 
 
@@ -213,4 +215,111 @@ def test_relationship_rejects_cross_project_endpoint(relationship_db):
                 "source_requirement_id": source.id, "target_requirement_id": foreign.id,
                 "relationship_type": "derives_from",
             },
+        )
+
+
+def test_traceability_traversal_matrix_orphans_and_impact(relationship_db):
+    db, org, project = relationship_db
+    _registry(db, org, project)
+    parent = _requirement(db, org, project, "REQ-001", "SYS")
+    child = _requirement(db, org, project, "REQ-002", "SW")
+    leaf = _requirement(db, org, project, "REQ-003", "SW")
+    isolated = _requirement(db, org, project, "REQ-004", "SYS")
+
+    for source, target in ((parent, child), (child, leaf)):
+        create_requirement_relationship(
+            db, organization_id=org.id, project_id=project.id, actor="engineer",
+            values={
+                "source_requirement_id": source.id,
+                "target_requirement_id": target.id,
+                "relationship_type": "derives_from",
+            },
+        )
+
+    traversal = traverse_requirement_traceability(
+        db, organization_id=org.id, project_id=project.id,
+        requirement_id=parent.id, direction="downstream", max_depth=3, max_nodes=10,
+    )
+    assert [item["requirement_id"] for item in traversal["nodes"]] == [child.id, leaf.id]
+    assert len(traversal["edges"]) == 2
+    assert traversal["cycle_detected"] is False
+    assert traversal["truncated"] is False
+
+    impact = analyze_requirement_impact(
+        db, organization_id=org.id, project_id=project.id,
+        requirement_id=parent.id, max_depth=3, max_nodes=10,
+    )
+    assert {item["requirement_id"] for item in impact["impacted_requirements"]} == {
+        child.id, leaf.id
+    }
+
+    matrix = build_traceability_matrix(
+        db, organization_id=org.id, project_id=project.id,
+        requirement_ids=[parent.id, child.id, leaf.id],
+        relationship_types=["derives_from"],
+    )
+    assert len(matrix["cells"]) == 2
+    assert all(cell["relationship_type"] == "derives_from" for cell in matrix["cells"])
+
+    orphans = detect_requirement_orphans(
+        db, organization_id=org.id, project_id=project.id,
+        direction="upstream", relationship_types=["derives_from"],
+    )
+    orphan_ids = {item["requirement_id"] for item in orphans["orphans"]}
+    assert parent.id not in orphan_ids
+    assert child.id in orphan_ids
+    assert leaf.id in orphan_ids
+    assert isolated.id in orphan_ids
+
+
+def test_traceability_traversal_is_bounded_and_reports_cycles(relationship_db):
+    db, org, project = relationship_db
+    _registry(db, org, project)
+    first = _requirement(db, org, project, "REQ-001")
+    second = _requirement(db, org, project, "REQ-002")
+    third = _requirement(db, org, project, "REQ-003")
+    for source, target in ((first, second), (second, third), (third, first)):
+        create_requirement_relationship(
+            db, organization_id=org.id, project_id=project.id, actor="engineer",
+            values={
+                "source_requirement_id": source.id,
+                "target_requirement_id": target.id,
+                "relationship_type": "derives_from",
+            },
+        )
+
+    bounded = traverse_requirement_traceability(
+        db, organization_id=org.id, project_id=project.id,
+        requirement_id=first.id, direction="downstream", max_depth=1, max_nodes=1,
+    )
+    assert bounded["truncated"] is True
+    assert len(bounded["nodes"]) <= 1
+
+    cycle = traverse_requirement_traceability(
+        db, organization_id=org.id, project_id=project.id,
+        requirement_id=first.id, direction="downstream", max_depth=5, max_nodes=10,
+    )
+    assert cycle["cycle_detected"] is True
+    assert len(cycle["nodes"]) == 2
+
+
+def test_traceability_rejects_foreign_or_duplicate_matrix_ids(relationship_db):
+    db, org, project = relationship_db
+    _registry(db, org, project)
+    first = _requirement(db, org, project, "REQ-001")
+    with pytest.raises(ValueError, match="must be unique"):
+        build_traceability_matrix(
+            db, organization_id=org.id, project_id=project.id,
+            requirement_ids=[first.id, first.id],
+        )
+    foreign_project = Project(
+        organization_id=org.id, name="Other", key="OTH", created_by_subject="owner"
+    )
+    db.add(foreign_project)
+    db.commit()
+    foreign = _requirement(db, org, foreign_project, "REQ-FOREIGN")
+    with pytest.raises(RequirementNotFoundError):
+        build_traceability_matrix(
+            db, organization_id=org.id, project_id=project.id,
+            requirement_ids=[first.id, foreign.id],
         )
