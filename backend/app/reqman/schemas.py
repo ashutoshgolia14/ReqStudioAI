@@ -423,3 +423,61 @@ class OPLEventOut(BaseModel):
     version_before: int
     version_after: int
     created_at: datetime
+
+
+class RelationshipTypeDefinition(BaseModel):
+    key: str = Field(min_length=1, max_length=100, pattern=r"^[a-z][a-z0-9_]*$")
+    label: str = Field(min_length=1, max_length=160)
+    direction: Literal["directed", "symmetric"] = "directed"
+    allow_same_level: bool = True
+    require_source_revision: bool = False
+    require_target_revision: bool = False
+    allowed_source_levels: list[str] = Field(default_factory=list)
+    allowed_target_levels: list[str] = Field(default_factory=list)
+
+
+class RelationshipRegistryUpsert(BaseModel):
+    registry_id: str = Field(default="reqman.relationships", min_length=1, max_length=200)
+    registry_version: str = Field(min_length=1, max_length=64)
+    definitions: list[RelationshipTypeDefinition] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def validate_relationship_registry(self):
+        keys = [item.key for item in self.definitions]
+        if len(keys) != len(set(keys)):
+            raise ValueError("Relationship type keys must be unique")
+        return self
+
+
+class RelationshipCreate(BaseModel):
+    source_requirement_id: UUID
+    target_requirement_id: UUID
+    relationship_type: str = Field(min_length=1, max_length=100)
+    source_revision_id: UUID | None = None
+    target_revision_id: UUID | None = None
+    rationale: str | None = Field(default=None, max_length=4000)
+
+
+class RelationshipOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    organization_id: UUID
+    project_id: UUID
+    source_requirement_id: UUID
+    target_requirement_id: UUID
+    source_revision_id: UUID | None
+    target_revision_id: UUID | None
+    relationship_type: str
+    registry_version: str
+    rationale: str | None
+    active: bool
+    created_by: str
+    created_at: datetime
+    deactivated_by: str | None
+    deactivated_at: datetime | None
+    deactivation_reason: str | None
+
+
+class RelationshipDeactivation(BaseModel):
+    reason: str = Field(min_length=1, max_length=4000)
