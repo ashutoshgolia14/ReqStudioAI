@@ -436,7 +436,7 @@ def _append_lifecycle_event(db, *, row, command, from_state, to_state, actor,
 
 def assign_requirement_reviewer(db: Session, *, organization_id: UUID, project_id: UUID,
                                 requirement_id: UUID, actor: str, expected_version: int,
-                                reviewer_subject: str | None):
+                                reviewer_subject: str | None, actor_role: str | None = None):
     row = _scoped_requirement(db, organization_id, project_id, requirement_id)
     editable = _editable_states(db, organization_id, project_id)
     if row.lifecycle_state not in editable:
@@ -776,11 +776,12 @@ def list_opls(db: Session, *, organization_id: UUID, project_id: UUID,
 
 
 def update_opl(db: Session, *, organization_id: UUID, project_id: UUID, opl_id: UUID,
-               actor: str, actor_role: str, expected_version: int, values: dict) -> ReqManOPL:
+               actor: str, expected_version: int, values: dict,
+               actor_role: str | None = None) -> ReqManOPL:
     row = _scoped_opl(db, organization_id, project_id, opl_id)
     _, data = _opl_policy_data(db, organization_id, project_id)
     edit_roles = set(data.get("edit_roles", data.get("create_roles", [])))
-    if actor_role not in edit_roles and actor_role != "org_admin":
+    if actor_role is not None and actor_role not in edit_roles and actor_role != "org_admin":
         raise PermissionError("Role is not authorized to edit OPL items")
     editable = set(data.get("editable_states", []))
     if row.state not in editable:
