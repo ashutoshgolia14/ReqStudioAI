@@ -16,7 +16,8 @@ from app.reqman.schemas import (
     RequirementReviewerAssignment, RequirementReviewDecisionCreate, RequirementObsoleteCommand,
     RequirementLifecycleEventOut, RequirementReviewDecisionOut,
     OPLPolicyUpsert, OPLPolicyOut, OPLCreate, OPLUpdate, OPLTransitionCommand,
-    OPLOut, OPLEventOut,
+    OPLOut, OPLEventOut, RelationshipRegistryUpsert, RelationshipCreate,
+    RelationshipOut, RelationshipDeactivation,
 )
 from app.reqman.service import (
     InvalidRevisionHistory, RequirementNotFoundError, RequirementVersionConflict,
@@ -27,6 +28,9 @@ from app.reqman.service import (
     obsolete_requirement, list_lifecycle_events, list_review_decisions,
     OPLNotFoundError, OPLVersionConflict, get_opl_policy, set_opl_policy,
     create_opl, get_opl, list_opls, update_opl, transition_opl, list_opl_events,
+    get_relationship_registry, set_relationship_registry,
+    create_requirement_relationship, list_requirement_relationships,
+    deactivate_requirement_relationship, RelationshipNotFoundError,
 )
 
 router = APIRouter(
@@ -66,6 +70,8 @@ def _handle_service_error(exc: Exception) -> HTTPException:
         return HTTPException(status_code=404, detail="OPL not found")
     if isinstance(exc, OPLVersionConflict):
         return HTTPException(status_code=409, detail=str(exc))
+    if isinstance(exc, RelationshipNotFoundError):
+        return HTTPException(status_code=404, detail="Requirement relationship not found")
     return HTTPException(status_code=422, detail=str(exc))
 
 
@@ -283,6 +289,114 @@ def list_opl_events_endpoint(
     try:
         return list_opl_events(
             db, organization_id=organization_id, project_id=project_id, opl_id=opl_id
+        )
+    except Exception as exc:
+        raise _handle_service_error(exc) from exc
+
+
+
+@router.get("/relationship-registry", response_model=dict)
+def get_relationship_registry_endpoint(
+    organization_id: UUID, project_id: UUID, user: CurrentUser,
+    db: Session = Depends(get_db),
+):
+    require_project_role(db, user, organization_id, project_id)
+    registry = get_relationship_registry(
+        db, organization_id=organization_id, project_id=project_id
+    )
+    if registry is None:
+        raise HTTPException(status_code=404, detail="Relationship registry not configured")
+    return {
+        "id": str(registry.id),
+        "organization_id": str(registry.organization_id),
+        "project_id": str(registry.project_id),
+        "registry_id": registry.registry_id,
+        "registry_version": registry.registry_version,
+        "definitions": registry.definitions,
+        "updated_by": registry.updated_by,
+        "updated_at": registry.updated_at,
+    }
+
+
+@router.put("/relationship-registry", response_model=dict)
+def set_relationship_registry_endpoint(
+    organization_id: UUID, project_id: UUID, payload: RelationshipRegistryUpsert,
+    user: CurrentUser, db: Session = Depends(get_db),
+):
+    require_project_role(
+        db, user, organization_id, project_id, {"project_owner", "project_manager"}
+    )
+    try:
+        registry = set_relationship_registry(
+            db, organization_id=organization_id, project_id=project_id,
+            actor=user.subject, values=payload.model_dump(),
+        )
+    except Exception as exc:
+        raise _handle_service_error(exc) from exc
+    return {
+        "id": str(registry.id),
+        "organization_id": str(registry.organization_id),
+        "project_id": str(registry.project_id),
+        "registry_id": registry.registry_id,
+        "registry_version": registry.registry_version,
+        "definitions": registry.definitions,
+        "updated_by": registry.updated_by,
+        "updated_at": registry.updated_at,
+    }
+
+
+@router.post("/{requirement_id}/relationships", response_model=RelationshipOut,
+             status_code=status.HTTP_201_CREATED)
+def create_requirement_relationship_endpoint(
+    organization_id: UUID, project_id: UUID, requirement_id: UUID,
+    payload: RelationshipCreate, user: CurrentUser, db: Session = Depends(get_db),
+):
+    require_project_role(
+        db, user, organization_id, project_id, WRITE_ROLES
+    )
+    if payload.source_requirement_id != requirement_id:
+        raise HTTPException(
+            status_code=422,
+            detail="source_requirement_id must match the requirement_id path",
+        )
+    try:
+        return create_requirement_relationship(
+            db, organization_id=organization_id, project_id=project_id,
+            actor=user.subject, values=payload.model_dump(),
+        )
+    except Exception as exc:
+        raise _handle_service_error(exc) from exc
+
+
+@router.get("/{requirement_id}/relationships", response_model=list[RelationshipOut])
+def list_requirement_relationships_endpoint(
+    organization_id: UUID, project_id: UUID, requirement_id: UUID,
+    user: CurrentUser, include_inactive: bool = False,
+    db: Session = Depends(get_db),
+):
+    require_project_role(db, user, organization_id, project_id)
+    try:
+        return list_requirement_relationships(
+            db, organization_id=organization_id, project_id=project_id,
+            requirement_id=requirement_id, include_inactive=include_inactive,
+        )
+    except Exception as exc:
+        raise _handle_service_error(exc) from exc
+
+
+@router.post("/relationships/{relationship_id}/deactivate", response_model=RelationshipOut)
+def deactivate_requirement_relationship_endpoint(
+    organization_id: UUID, project_id: UUID, relationship_id: UUID,
+    payload: RelationshipDeactivation, user: CurrentUser,
+    db: Session = Depends(get_db),
+):
+    require_project_role(
+        db, user, organization_id, project_id, {"project_owner", "project_manager"}
+    )
+    try:
+        return deactivate_requirement_relationship(
+            db, organization_id=organization_id, project_id=project_id,
+            relationship_id=relationship_id, actor=user.subject, reason=payload.reason,
         )
     except Exception as exc:
         raise _handle_service_error(exc) from exc
