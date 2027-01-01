@@ -702,6 +702,17 @@ def _opl_policy_data(db, organization_id, project_id):
     return policy, policy.policy_data or {}
 
 
+def _validate_opl_responsible(db, project_id, responsible_subject):
+    if responsible_subject is None:
+        return
+    member = db.scalar(select(ProjectMembership).where(
+        ProjectMembership.project_id == project_id,
+        ProjectMembership.user_subject == responsible_subject,
+    ))
+    if member is None:
+        raise ValueError("OPL responsible subject must be an active project member")
+
+
 def create_opl(db: Session, *, organization_id: UUID, project_id: UUID,
                actor: str, actor_role: str, values: dict) -> ReqManOPL:
     policy, data = _opl_policy_data(db, organization_id, project_id)
@@ -724,6 +735,7 @@ def create_opl(db: Session, *, organization_id: UUID, project_id: UUID,
         ))
         if revision is None:
             raise ValueError("Origin revision must belong to the origin requirement")
+    _validate_opl_responsible(db, project_id, values.get("responsible_subject"))
     row = ReqManOPL(
         organization_id=organization_id, project_id=project_id,
         origin_requirement_id=origin.id, origin_revision_id=revision_id,
@@ -776,6 +788,8 @@ def update_opl(db: Session, *, organization_id: UUID, project_id: UUID, opl_id: 
         raise ValueError("OPL category is not enabled by the project policy")
     if "priority" in values and values["priority"] not in set(data.get("priorities", [])):
         raise ValueError("OPL priority is not enabled by the project policy")
+    if "responsible_subject" in values:
+        _validate_opl_responsible(db, project_id, values["responsible_subject"])
     for field in ("title", "question"):
         if field in values:
             values[field] = values[field].strip()
