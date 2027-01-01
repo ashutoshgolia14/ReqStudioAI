@@ -149,3 +149,58 @@ def test_relationship_api_rejects_path_source_mismatch_and_unknown_type(relation
         },
     )
     assert unknown.status_code == 422
+
+
+def test_traceability_api_traversal_matrix_orphans_and_impact(relationship_client):
+    client = relationship_client
+    base, source, target = _setup(client)
+    created = client.post(
+        f"{base}/requirements/{source['id']}/relationships",
+        json={
+            "source_requirement_id": source["id"],
+            "target_requirement_id": target["id"],
+            "relationship_type": "derives_from",
+        },
+    )
+    assert created.status_code == 201, created.text
+
+    traversal = client.get(
+        f"{base}/requirements/{source['id']}/traceability"
+        "?direction=downstream&max_depth=2&max_nodes=10"
+    )
+    assert traversal.status_code == 200, traversal.text
+    assert traversal.json()["nodes"][0]["requirement_id"] == target["id"]
+    assert len(traversal.json()["edges"]) == 1
+
+    matrix = client.post(
+        f"{base}/requirements/traceability/matrix",
+        json={
+            "requirement_ids": [source["id"], target["id"]],
+            "relationship_types": ["derives_from"],
+        },
+    )
+    assert matrix.status_code == 200, matrix.text
+    assert len(matrix.json()["cells"]) == 1
+
+    orphans = client.post(
+        f"{base}/requirements/traceability/orphans",
+        json={"direction": "downstream", "relationship_types": ["derives_from"]},
+    )
+    assert orphans.status_code == 200, orphans.text
+    assert orphans.json()["examined_count"] == 2
+
+    impact = client.get(
+        f"{base}/requirements/{source['id']}/impact?max_depth=2&max_nodes=10"
+    )
+    assert impact.status_code == 200, impact.text
+    assert impact.json()["impacted_requirements"][0]["requirement_id"] == target["id"]
+
+
+def test_traceability_api_rejects_unknown_relationship_type(relationship_client):
+    client = relationship_client
+    base, source, target = _setup(client)
+    result = client.get(
+        f"{base}/requirements/{source['id']}/traceability"
+        "?relationship_types=not_registered"
+    )
+    assert result.status_code == 422
