@@ -461,7 +461,7 @@ def traceability_orphans_endpoint(
 def requirement_impact_endpoint(
     organization_id: UUID, project_id: UUID, requirement_id: UUID,
     user: CurrentUser, max_depth: int = 5, max_nodes: int = 200,
-    relationship_types: list[str] = [],
+    relationship_types: list[str] | None = None,
     db: Session = Depends(get_db),
 ):
     require_project_role(db, user, organization_id, project_id)
@@ -469,7 +469,7 @@ def requirement_impact_endpoint(
         return analyze_requirement_impact(
             db, organization_id=organization_id, project_id=project_id,
             requirement_id=requirement_id, max_depth=max_depth,
-            max_nodes=max_nodes, relationship_types=relationship_types,
+            max_nodes=max_nodes, relationship_types=relationship_types or [],
         )
     except Exception as exc:
         raise _handle_service_error(exc) from exc
