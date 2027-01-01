@@ -229,7 +229,10 @@ class ReqManRequirement(Base):
     primary_identifier: Mapped[str] = mapped_column(String(200), nullable=False)
     review_responsible_subject: Mapped[str | None] = mapped_column(String(255))
     active_review_revision_id: Mapped[UUID | None] = mapped_column(
-        ForeignKey("reqman_requirement_revisions.id", ondelete="RESTRICT")
+        ForeignKey(
+            "reqman_requirement_revisions.id", ondelete="RESTRICT",
+            name="fk_reqman_requirement_active_review_revision", use_alter=True,
+        )
     )
     requirement_type: Mapped[str] = mapped_column(String(100), nullable=False)
     source_type: Mapped[str] = mapped_column(String(100), nullable=False)
