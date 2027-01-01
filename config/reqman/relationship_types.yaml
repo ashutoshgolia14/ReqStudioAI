@@ -1,0 +1,43 @@
+registry_id: reqman.relationships
+registry_version: "1.0"
+definitions:
+  - key: derives_from
+    label: Derives from
+    direction: directed
+    require_source_revision: false
+    require_target_revision: false
+  - key: refines
+    label: Refines
+    direction: directed
+    require_source_revision: false
+    require_target_revision: false
+  - key: satisfies
+    label: Satisfies
+    direction: directed
+    require_source_revision: false
+    require_target_revision: false
+  - key: depends_on
+    label: Depends on
+    direction: directed
+    require_source_revision: false
+    require_target_revision: false
+  - key: conflicts_with
+    label: Conflicts with
+    direction: symmetric
+    require_source_revision: false
+    require_target_revision: false
+  - key: duplicates
+    label: Duplicates
+    direction: symmetric
+    require_source_revision: false
+    require_target_revision: false
+  - key: resolved_by
+    label: Resolved by
+    direction: directed
+    require_source_revision: false
+    require_target_revision: false
+  - key: clarified_by
+    label: Clarified by
+    direction: directed
+    require_source_revision: false
+    require_target_revision: false
