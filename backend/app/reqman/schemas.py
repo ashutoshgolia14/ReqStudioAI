@@ -282,3 +282,144 @@ class RequirementRevisionOut(BaseModel):
     accepted_by: str | None
     created_at: datetime
     accepted_at: datetime | None
+
+
+OPLState = Literal["Open", "Answered", "Rejected", "Deferred", "Obsolete"]
+OPLCommand = Literal["answer", "reject", "defer", "reopen", "obsolete"]
+
+
+class OPLTransitionPolicy(BaseModel):
+    from_state: OPLState
+    to_state: OPLState
+    command: OPLCommand
+    roles: list[ProjectRole] = Field(min_length=1)
+    require_reason: bool = False
+
+
+class OPLPolicyUpsert(BaseModel):
+    policy_id: str = Field(default="reqman.opl.default", min_length=1, max_length=200)
+    policy_version: str = Field(default="1.0", min_length=1, max_length=64)
+    categories: list[str] = Field(min_length=1)
+    priorities: list[str] = Field(min_length=1)
+    create_roles: list[ProjectRole] = Field(default_factory=lambda: ["engineer", "project_manager", "project_owner"], min_length=1)
+    enabled_states: list[OPLState] = Field(
+        default_factory=lambda: ["Open", "Answered", "Rejected", "Deferred", "Obsolete"],
+        min_length=2,
+    )
+    editable_states: list[OPLState] = Field(default_factory=lambda: ["Open", "Deferred"])
+    transitions: list[OPLTransitionPolicy] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def validate_opl_policy(self):
+        if len(set(self.categories)) != len(self.categories) or any(not item.strip() for item in self.categories):
+            raise ValueError("OPL categories must be unique and non-blank")
+        if len(set(self.priorities)) != len(self.priorities) or any(not item.strip() for item in self.priorities):
+            raise ValueError("OPL priorities must be unique and non-blank")
+        if len(set(self.enabled_states)) != len(self.enabled_states):
+            raise ValueError("OPL enabled_states must be unique")
+        if len(set(self.editable_states)) != len(self.editable_states):
+            raise ValueError("OPL editable_states must be unique")
+        if not set(self.editable_states).issubset(set(self.enabled_states)):
+            raise ValueError("OPL editable states must be enabled")
+        seen = set()
+        expected = {
+            "answer": ({"Open", "Deferred"}, "Answered"),
+            "reject": ({"Open", "Deferred"}, "Rejected"),
+            "defer": ({"Open"}, "Deferred"),
+            "reopen": ({"Answered", "Rejected", "Deferred"}, "Open"),
+            "obsolete": ({"Open", "Answered", "Rejected", "Deferred"}, "Obsolete"),
+        }
+        for item in self.transitions:
+            if item.from_state not in self.enabled_states or item.to_state not in self.enabled_states:
+                raise ValueError("OPL transition states must be enabled")
+            if item.from_state not in expected[item.command][0] or item.to_state != expected[item.command][1]:
+                raise ValueError("OPL transition states do not match command semantics")
+            key = (item.from_state, item.command)
+            if key in seen:
+                raise ValueError("Duplicate OPL transition command from state")
+            seen.add(key)
+            if item.command in {"reject", "defer", "reopen", "obsolete"} and not item.require_reason:
+                raise ValueError("Reject, defer, reopen and obsolete commands must require a reason")
+        if "Obsolete" in self.enabled_states and any(t.from_state == "Obsolete" for t in self.transitions):
+            raise ValueError("Obsolete cannot be an OPL transition source state")
+        return self
+
+
+class OPLPolicyOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    organization_id: UUID
+    project_id: UUID
+    policy_id: str
+    policy_version: str
+    policy_data: dict[str, Any]
+    updated_by: str
+    updated_at: datetime
+
+
+class OPLCreate(BaseModel):
+    origin_requirement_id: UUID
+    origin_revision_id: UUID | None = None
+    title: str = Field(min_length=1, max_length=300)
+    question: str = Field(min_length=1)
+    category: str = Field(min_length=1, max_length=100)
+    priority: str = Field(min_length=1, max_length=40)
+    responsible_subject: str | None = Field(default=None, max_length=255)
+    due_at: datetime | None = None
+
+
+class OPLUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=300)
+    question: str | None = Field(default=None, min_length=1)
+    category: str | None = Field(default=None, min_length=1, max_length=100)
+    priority: str | None = Field(default=None, min_length=1, max_length=40)
+    responsible_subject: str | None = Field(default=None, max_length=255)
+    due_at: datetime | None = None
+
+
+class OPLTransitionCommand(BaseModel):
+    rationale: str | None = Field(default=None, max_length=4000)
+    resolving_requirement_id: UUID | None = None
+
+
+class OPLOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    organization_id: UUID
+    project_id: UUID
+    origin_requirement_id: UUID
+    origin_revision_id: UUID | None
+    resolving_requirement_id: UUID | None
+    duplicate_of_id: UUID | None
+    title: str
+    question: str
+    category: str
+    priority: str
+    state: OPLState
+    responsible_subject: str | None
+    due_at: datetime | None
+    resolution: str | None
+    resolved_by_subject: str | None
+    resolved_at: datetime | None
+    version: int
+    created_by: str
+    updated_by: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class OPLEventOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    opl_id: UUID
+    command: str
+    from_state: OPLState | None
+    to_state: OPLState
+    actor_subject: str
+    rationale: str | None
+    version_before: int
+    version_after: int
+    created_at: datetime
