@@ -173,4 +173,4 @@ def test_opl_api_tenant_and_policy_validation(opl_client):
 
     client.current_subject["subject"] = "outsider"
     hidden = client.get(f"{base}/requirements/opls")
-    assert hidden.status_code == 403
+    assert hidden.status_code == 404
