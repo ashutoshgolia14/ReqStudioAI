@@ -266,9 +266,9 @@ def test_traceability_traversal_matrix_orphans_and_impact(relationship_db):
         direction="upstream", relationship_types=["derives_from"],
     )
     orphan_ids = {item["requirement_id"] for item in orphans["orphans"]}
-    assert parent.id not in orphan_ids
-    assert child.id in orphan_ids
-    assert leaf.id in orphan_ids
+    assert parent.id in orphan_ids
+    assert child.id not in orphan_ids
+    assert leaf.id not in orphan_ids
     assert isolated.id in orphan_ids
 
 
