@@ -171,6 +171,30 @@ Relationships and traceability:
 - Enable related-requirement context scope only after provider authorization and limits are implemented.
 - Project context remains a later, separately gated increment if the required aggregation is not ready.
 
+## Implementation status
+
+### Increment 3I-A — implemented foundation
+
+- Added project-scoped OPL, OPL policy, and append-only OPL event persistence models.
+- Added migration 0008 for the OPL tables, constraints, and query indexes.
+- Added typed policy, create/update, transition, output, and event schemas.
+- Added OPL service operations for policy persistence, create, scoped read/list, update, and policy-controlled answer/reject/defer/reopen/obsolete transitions.
+- OPL creation validates origin requirement and optional exact revision within the same project.
+- OPL resolution validates the resolving requirement belongs to the same project.
+- OPL responsible subject must be an existing project member.
+- State changes use optimistic version checks and append lifecycle events.
+- Service tests cover missing policy, tenant isolation, invalid policy values, version conflicts, resolution, role checks, and event creation.
+
+### Increment 3I-B — initial API implementation
+
+- Added project OPL policy GET/PUT APIs.
+- Added OPL create/list/get/update APIs.
+- Added policy-controlled transition API and OPL event history API.
+- Added API tests for create/update/answer/history, missing ETag, policy validation, and tenant authorization.
+- Duplicate linking and automatic or AI-assisted semantic deduplication remain unimplemented.
+- OPL identifier aliases/number allocation are not implemented; UUID is the stable public identifier for this increment.
+- PostgreSQL concurrency tests for OPL commands are not yet included.
+
 ## 11. Explicit exclusions
 
 - Automatic AI-driven OPL closure, merging, or requirement relationship creation.
