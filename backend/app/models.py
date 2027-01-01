@@ -473,11 +473,6 @@ class ReqManRequirementRelationship(Base):
 
     __tablename__ = "reqman_requirement_relationships"
     __table_args__ = (
-        UniqueConstraint(
-            "project_id", "relationship_type", "source_requirement_id",
-            "target_requirement_id", "source_revision_id", "target_revision_id",
-            name="uq_reqman_relationship_edge",
-        ),
         CheckConstraint("source_requirement_id <> target_requirement_id", name="ck_reqman_relationship_not_self"),
         Index("ix_reqman_relationship_source", "project_id", "source_requirement_id"),
         Index("ix_reqman_relationship_target", "project_id", "target_requirement_id"),
