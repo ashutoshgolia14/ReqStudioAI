@@ -10,7 +10,7 @@ from app.models import (
     Project, ProjectMembership, ReqManIdentifierPolicy, ReqManIdentifierSequence,
     ReqManLifecyclePolicy, ReqManRequirement, ReqManRequirementIdentifier,
     ReqManRequirementRevision, ReqManRequirementLifecycleEvent,
-    ReqManRequirementReviewDecision,
+    ReqManRequirementReviewDecision, ReqManOPLPolicy, ReqManOPL, ReqManOPLEvent,
 )
 
 
