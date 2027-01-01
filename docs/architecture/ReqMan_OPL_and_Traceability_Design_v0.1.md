@@ -185,6 +185,18 @@ Relationships and traceability:
 - State changes use optimistic version checks and append lifecycle events.
 - Service tests cover missing policy, tenant isolation, invalid policy values, version conflicts, resolution, role checks, and event creation.
 
+### Increment 3I-C — initial relationship registry and persistence
+
+- Added a project-scoped, versioned relationship type registry.
+- Added a default YAML catalogue at `config/reqman/relationship_types.yaml`; a project owner/manager explicitly publishes the selected definitions into the project registry through the API.
+- Added typed relationship edge persistence with source/target requirement UUIDs, optional exact revision endpoints, registry version, rationale, and controlled deactivation metadata.
+- Added registry validation for unique keys, direction semantics, symmetric relationships, revision requirements, and optional engineering-level constraints.
+- Added create/list/deactivate service operations and API endpoints.
+- Enforced same-project endpoint/revision ownership, self-link rejection, duplicate active edge rejection, canonical ordering for symmetric edges, and soft deactivation with actor/reason.
+- Added service and API integration tests for directed/symmetric relationships, duplicate rejection, missing registry, cross-project endpoints, and deactivation.
+- The initial registry is project-scoped JSON persisted in PostgreSQL; YAML is the version-controlled default source, not an automatic project bootstrap.
+- Traceability traversal, matrix, orphan detection, impact analysis, OPL duplicate linking, and Context Manager integration remain future increments.
+
 ### Increment 3I-B — initial API implementation
 
 - Added project OPL policy GET/PUT APIs.
