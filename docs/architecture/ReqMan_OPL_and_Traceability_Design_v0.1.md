@@ -195,7 +195,7 @@ Relationships and traceability:
 - Enforced same-project endpoint/revision ownership, self-link rejection, duplicate active edge rejection, canonical ordering for symmetric edges, and soft deactivation with actor/reason.
 - Added service and API integration tests for directed/symmetric relationships, duplicate rejection, missing registry, cross-project endpoints, and deactivation.
 - The initial registry is project-scoped JSON persisted in PostgreSQL; YAML is the version-controlled default source, not an automatic project bootstrap.
-- Traceability traversal, matrix, orphan detection, impact analysis, OPL duplicate linking, and Context Manager integration remain future increments.
+- OPL duplicate linking and Context Manager integration remain future increments.
 
 ### Increment 3I-B — initial API implementation
 
@@ -206,6 +206,20 @@ Relationships and traceability:
 - Duplicate linking and automatic or AI-assisted semantic deduplication remain unimplemented.
 - OPL identifier aliases/number allocation are not implemented; UUID is the stable public identifier for this increment.
 - PostgreSQL concurrency tests for OPL commands are not yet included.
+
+### Increment 3I-D — bounded traceability and impact analysis
+
+- Added typed read-only analysis contracts for traversal, matrix, orphan detection, and impact results.
+- Added bounded upstream/downstream/bidirectional graph traversal over active project-scoped relationship edges.
+- Traversal enforces maximum depth (10), node count (1,000), and project graph edge count (10,000); reports truncation and detected cycles.
+- Added traceability matrix generation for an explicit requirement selection (maximum 500), grouped by source, target, and relationship type, retaining relationship IDs and registry versions.
+- Added orphan detection for configured relationship types and explicit upstream/downstream direction; project-wide scans are capped at 1,000 requirements, with an explicit bounded selection supported for larger projects.
+- Added downstream impact analysis with paths, relationship IDs, optional revision endpoints, and registry-version evidence.
+- Added project authorization to all query endpoints and service-level tenant/project scoping.
+- Added service and API tests for traversal, matrix, orphan detection, impact, cycle handling, bounds, unknown types, and cross-project requirement rejection.
+- Analysis is read-only. It does not infer semantic direction beyond the registered edge source/target direction, modify requirements, or create relationships.
+- Relationship type selection is explicit or defaults to all types in the current project registry. Per-type lifecycle/coverage policy configuration and project-configured orphan rules remain future work.
+- Results are bounded in-memory graph queries over PostgreSQL; no graph database or pagination cursor is introduced in this increment.
 
 ## 11. Explicit exclusions
 
