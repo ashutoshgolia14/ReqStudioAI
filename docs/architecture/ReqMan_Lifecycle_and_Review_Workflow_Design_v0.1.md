@@ -242,7 +242,9 @@ Implemented:
 ### Remaining verification and limitations
 
 - CI for the resulting exact commit is required before this increment is considered verified.
-- Tests currently exercise service-level lifecycle workflows and policy validation; dedicated API-level tests for all lifecycle endpoints and PostgreSQL concurrent-decision tests remain to be added.
+- Service-level lifecycle tests and dedicated API integration tests now cover reviewer assignment, submit, accept, event/decision history, stale ETags, invalid reviewer roles, and wrong active revision references.
+- A PostgreSQL-only compare-and-swap concurrency test has been added. CI provisions PostgreSQL 16 and runs it using a disposable test database; SQLite remains the default for the rest of the fast unit suite.
+- PostgreSQL concurrent review-decision races are not separately stress-tested yet; the current PostgreSQL test validates the shared optimistic compare-and-swap update primitive used by lifecycle commands.
 - Policy is stored in Req Man project policy persistence; Core Config Manager hierarchical resolution is not integrated.
 - Reviewer reassignment while InReview is not supported.
 - Lifecycle events/decisions are append-oriented by application command design; database-level update/delete prevention and Core audit/outbox integration are deferred.
