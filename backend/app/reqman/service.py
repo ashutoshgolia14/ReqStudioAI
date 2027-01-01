@@ -631,3 +631,230 @@ def list_review_decisions(db: Session, *, organization_id: UUID, project_id: UUI
         ReqManRequirementReviewDecision.requirement_id == requirement_id,
     ).order_by(ReqManRequirementReviewDecision.created_at,
                ReqManRequirementReviewDecision.id)).all()
+
+
+class OPLNotFoundError(LookupError):
+    pass
+
+
+class OPLVersionConflict(RuntimeError):
+    pass
+
+
+def _scoped_opl(db, organization_id, project_id, opl_id):
+    row = db.scalar(select(ReqManOPL).where(
+        ReqManOPL.id == opl_id,
+        ReqManOPL.organization_id == organization_id,
+        ReqManOPL.project_id == project_id,
+    ))
+    if row is None:
+        raise OPLNotFoundError("OPL not found")
+    return row
+
+
+def get_opl_policy(db: Session, *, organization_id: UUID, project_id: UUID):
+    return db.scalar(select(ReqManOPLPolicy).where(
+        ReqManOPLPolicy.organization_id == organization_id,
+        ReqManOPLPolicy.project_id == project_id,
+    ))
+
+
+def set_opl_policy(db: Session, *, organization_id: UUID, project_id: UUID,
+                   actor: str, values: dict) -> ReqManOPLPolicy:
+    project = db.scalar(select(Project).where(
+        Project.id == project_id, Project.organization_id == organization_id
+    ))
+    if project is None:
+        raise RequirementNotFoundError("Project not found")
+    row = db.scalar(select(ReqManOPLPolicy).where(
+        ReqManOPLPolicy.organization_id == organization_id,
+        ReqManOPLPolicy.project_id == project_id,
+    ).with_for_update())
+    policy_data = {
+        "categories": values["categories"],
+        "priorities": values["priorities"],
+        "create_roles": values["create_roles"],
+        "enabled_states": values["enabled_states"],
+        "editable_states": values["editable_states"],
+        "transitions": values["transitions"],
+    }
+    if row is None:
+        row = ReqManOPLPolicy(
+            organization_id=organization_id, project_id=project_id,
+            policy_id=values["policy_id"], policy_version=values["policy_version"],
+            policy_data=policy_data, updated_by=actor,
+        )
+        db.add(row)
+    else:
+        row.policy_id = values["policy_id"]
+        row.policy_version = values["policy_version"]
+        row.policy_data = policy_data
+        row.updated_by = actor
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def _opl_policy_data(db, organization_id, project_id):
+    policy = get_opl_policy(db, organization_id=organization_id, project_id=project_id)
+    if policy is None:
+        raise ValueError("OPL policy is not configured for this project")
+    return policy, policy.policy_data or {}
+
+
+def create_opl(db: Session, *, organization_id: UUID, project_id: UUID,
+               actor: str, actor_role: str, values: dict) -> ReqManOPL:
+    policy, data = _opl_policy_data(db, organization_id, project_id)
+    if actor_role not in set(data.get("create_roles", [])) and actor_role != "org_admin":
+        raise PermissionError("Role is not authorized to create OPL items")
+    if values["category"] not in set(data.get("categories", [])):
+        raise ValueError("OPL category is not enabled by the project policy")
+    if values["priority"] not in set(data.get("priorities", [])):
+        raise ValueError("OPL priority is not enabled by the project policy")
+    if "Open" not in set(data.get("enabled_states", [])):
+        raise ValueError("OPL Open state is not enabled by the project policy")
+    origin = _scoped_requirement(
+        db, organization_id, project_id, values["origin_requirement_id"]
+    )
+    revision_id = values.get("origin_revision_id")
+    if revision_id is not None:
+        revision = db.scalar(select(ReqManRequirementRevision).where(
+            ReqManRequirementRevision.id == revision_id,
+            ReqManRequirementRevision.requirement_id == origin.id,
+        ))
+        if revision is None:
+            raise ValueError("Origin revision must belong to the origin requirement")
+    row = ReqManOPL(
+        organization_id=organization_id, project_id=project_id,
+        origin_requirement_id=origin.id, origin_revision_id=revision_id,
+        title=values["title"].strip(), question=values["question"].strip(),
+        category=values["category"], priority=values["priority"],
+        state="Open", responsible_subject=values.get("responsible_subject"),
+        due_at=values.get("due_at"), version=1,
+        created_by=actor, updated_by=actor,
+    )
+    db.add(row)
+    db.flush()
+    db.add(ReqManOPLEvent(
+        organization_id=organization_id, project_id=project_id, opl_id=row.id,
+        command="create", from_state=None, to_state="Open", actor_subject=actor,
+        rationale=None, version_before=0, version_after=1,
+    ))
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def get_opl(db: Session, *, organization_id: UUID, project_id: UUID, opl_id: UUID):
+    return _scoped_opl(db, organization_id, project_id, opl_id)
+
+
+def list_opls(db: Session, *, organization_id: UUID, project_id: UUID,
+              state: str | None = None, origin_requirement_id: UUID | None = None):
+    query = select(ReqManOPL).where(
+        ReqManOPL.organization_id == organization_id,
+        ReqManOPL.project_id == project_id,
+    )
+    if state is not None:
+        query = query.where(ReqManOPL.state == state)
+    if origin_requirement_id is not None:
+        query = query.where(ReqManOPL.origin_requirement_id == origin_requirement_id)
+    return db.scalars(query.order_by(ReqManOPL.created_at, ReqManOPL.id)).all()
+
+
+def update_opl(db: Session, *, organization_id: UUID, project_id: UUID, opl_id: UUID,
+               actor: str, expected_version: int, values: dict) -> ReqManOPL:
+    row = _scoped_opl(db, organization_id, project_id, opl_id)
+    _, data = _opl_policy_data(db, organization_id, project_id)
+    editable = set(data.get("editable_states", []))
+    if row.state not in editable:
+        raise ValueError("OPL can only be edited in a policy-configured editable state")
+    allowed = {"title", "question", "category", "priority", "responsible_subject", "due_at"}
+    if not values or not set(values).issubset(allowed):
+        raise ValueError("At least one supported OPL field must be provided")
+    if "category" in values and values["category"] not in set(data.get("categories", [])):
+        raise ValueError("OPL category is not enabled by the project policy")
+    if "priority" in values and values["priority"] not in set(data.get("priorities", [])):
+        raise ValueError("OPL priority is not enabled by the project policy")
+    for field in ("title", "question"):
+        if field in values:
+            values[field] = values[field].strip()
+            if not values[field]:
+                raise ValueError(f"OPL {field} must not be blank")
+    result = db.execute(update(ReqManOPL).where(
+        ReqManOPL.id == opl_id,
+        ReqManOPL.organization_id == organization_id,
+        ReqManOPL.project_id == project_id,
+        ReqManOPL.version == expected_version,
+        ReqManOPL.state.in_(editable),
+    ).values(**values, version=expected_version + 1, updated_by=actor,
+             updated_at=datetime.now(timezone.utc)))
+    if result.rowcount != 1:
+        db.rollback()
+        raise OPLVersionConflict("OPL was modified or is no longer editable")
+    db.commit()
+    return _scoped_opl(db, organization_id, project_id, opl_id)
+
+
+def transition_opl(db: Session, *, organization_id: UUID, project_id: UUID,
+                   opl_id: UUID, actor: str, actor_role: str,
+                   expected_version: int, command: str,
+                   rationale: str | None = None,
+                   resolving_requirement_id: UUID | None = None) -> ReqManOPL:
+    row = _scoped_opl(db, organization_id, project_id, opl_id)
+    policy, data = _opl_policy_data(db, organization_id, project_id)
+    matches = [item for item in data.get("transitions", [])
+               if item.get("from_state") == row.state and item.get("command") == command]
+    if len(matches) != 1:
+        raise ValueError(f"OPL command '{command}' is not configured from state '{row.state}'")
+    transition = matches[0]
+    if actor_role not in set(transition.get("roles", [])) and actor_role != "org_admin":
+        raise PermissionError("Role is not authorized for this OPL command")
+    reason = (rationale or "").strip()
+    if transition.get("require_reason", False) and not reason:
+        raise ValueError("A non-blank rationale is required")
+    target_state = transition["to_state"]
+    if target_state not in set(data.get("enabled_states", [])):
+        raise ValueError("OPL policy references a disabled target state")
+    if command == "answer":
+        if not reason:
+            raise ValueError("Answer command requires a non-blank resolution")
+        if resolving_requirement_id is not None:
+            _scoped_requirement(db, organization_id, project_id, resolving_requirement_id)
+    elif resolving_requirement_id is not None:
+        raise ValueError("Only an answer command may link a resolving requirement")
+    result = db.execute(update(ReqManOPL).where(
+        ReqManOPL.id == opl_id,
+        ReqManOPL.organization_id == organization_id,
+        ReqManOPL.project_id == project_id,
+        ReqManOPL.version == expected_version,
+        ReqManOPL.state == row.state,
+    ).values(
+        state=target_state,
+        resolution=reason if command == "answer" else row.resolution,
+        resolving_requirement_id=resolving_requirement_id if command == "answer" else row.resolving_requirement_id,
+        resolved_by_subject=actor if command == "answer" else row.resolved_by_subject,
+        resolved_at=datetime.now(timezone.utc) if command == "answer" else row.resolved_at,
+        version=expected_version + 1, updated_by=actor,
+        updated_at=datetime.now(timezone.utc),
+    ))
+    if result.rowcount != 1:
+        db.rollback()
+        raise OPLVersionConflict("OPL was modified by another user; reload before retrying")
+    db.add(ReqManOPLEvent(
+        organization_id=organization_id, project_id=project_id, opl_id=opl_id,
+        command=command, from_state=row.state, to_state=target_state,
+        actor_subject=actor, rationale=reason or None,
+        version_before=expected_version, version_after=expected_version + 1,
+    ))
+    db.commit()
+    return _scoped_opl(db, organization_id, project_id, opl_id)
+
+
+def list_opl_events(db: Session, *, organization_id: UUID, project_id: UUID, opl_id: UUID):
+    _scoped_opl(db, organization_id, project_id, opl_id)
+    return db.scalars(select(ReqManOPLEvent).where(
+        ReqManOPLEvent.organization_id == organization_id,
+        ReqManOPLEvent.project_id == project_id,
+        ReqManOPLEvent.opl_id == opl_id,
+    ).order_by(ReqManOPLEvent.created_at, ReqManOPLEvent.id)).all()
