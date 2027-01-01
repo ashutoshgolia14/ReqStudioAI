@@ -155,6 +155,139 @@ def set_requirement_lifecycle_policy_endpoint(
         raise _handle_service_error(exc) from exc
 
 
+@router.get("/opl-policy", response_model=OPLPolicyOut)
+def get_opl_policy_endpoint(
+    organization_id: UUID, project_id: UUID, user: CurrentUser,
+    db: Session = Depends(get_db),
+):
+    require_project_role(db, user, organization_id, project_id)
+    policy = get_opl_policy(db, organization_id=organization_id, project_id=project_id)
+    if policy is None:
+        raise HTTPException(status_code=404, detail="OPL policy not configured")
+    return policy
+
+
+@router.put("/opl-policy", response_model=OPLPolicyOut)
+def set_opl_policy_endpoint(
+    organization_id: UUID, project_id: UUID, payload: OPLPolicyUpsert,
+    user: CurrentUser, db: Session = Depends(get_db),
+):
+    require_project_role(
+        db, user, organization_id, project_id, {"project_owner", "project_manager"}
+    )
+    try:
+        return set_opl_policy(
+            db, organization_id=organization_id, project_id=project_id,
+            actor=user.subject, values=payload.model_dump(),
+        )
+    except Exception as exc:
+        raise _handle_service_error(exc) from exc
+
+
+@router.post("/opls", response_model=OPLOut, status_code=status.HTTP_201_CREATED)
+def create_opl_endpoint(
+    organization_id: UUID, project_id: UUID, payload: OPLCreate,
+    response: Response, user: CurrentUser, db: Session = Depends(get_db),
+):
+    role = require_project_role(db, user, organization_id, project_id)
+    try:
+        row = create_opl(
+            db, organization_id=organization_id, project_id=project_id,
+            actor=user.subject, actor_role=role, values=payload.model_dump(),
+        )
+    except Exception as exc:
+        raise _handle_service_error(exc) from exc
+    response.headers["ETag"] = f'"{row.version}"'
+    return row
+
+
+@router.get("/opls", response_model=list[OPLOut])
+def list_opls_endpoint(
+    organization_id: UUID, project_id: UUID, user: CurrentUser,
+    state: str | None = None, origin_requirement_id: UUID | None = None,
+    db: Session = Depends(get_db),
+):
+    require_project_role(db, user, organization_id, project_id)
+    return list_opls(
+        db, organization_id=organization_id, project_id=project_id,
+        state=state, origin_requirement_id=origin_requirement_id,
+    )
+
+
+@router.get("/opls/{opl_id}", response_model=OPLOut)
+def get_opl_endpoint(
+    organization_id: UUID, project_id: UUID, opl_id: UUID,
+    response: Response, user: CurrentUser, db: Session = Depends(get_db),
+):
+    require_project_role(db, user, organization_id, project_id)
+    try:
+        row = get_opl(db, organization_id=organization_id, project_id=project_id, opl_id=opl_id)
+    except Exception as exc:
+        raise _handle_service_error(exc) from exc
+    response.headers["ETag"] = f'"{row.version}"'
+    return row
+
+
+@router.patch("/opls/{opl_id}", response_model=OPLOut)
+def update_opl_endpoint(
+    organization_id: UUID, project_id: UUID, opl_id: UUID,
+    payload: OPLUpdate, response: Response, user: CurrentUser,
+    if_match: str | None = Header(default=None, alias="If-Match"),
+    db: Session = Depends(get_db),
+):
+    role = require_project_role(db, user, organization_id, project_id)
+    expected = _expected_version(if_match)
+    try:
+        row = update_opl(
+            db, organization_id=organization_id, project_id=project_id,
+            opl_id=opl_id, actor=user.subject, actor_role=role,
+            expected_version=expected, values=payload.model_dump(exclude_unset=True),
+        )
+    except Exception as exc:
+        raise _handle_service_error(exc) from exc
+    response.headers["ETag"] = f'"{row.version}"'
+    return row
+
+
+@router.post("/opls/{opl_id}/transition/{command}", response_model=OPLOut)
+def transition_opl_endpoint(
+    organization_id: UUID, project_id: UUID, opl_id: UUID, command: str,
+    payload: OPLTransitionCommand, response: Response, user: CurrentUser,
+    if_match: str | None = Header(default=None, alias="If-Match"),
+    db: Session = Depends(get_db),
+):
+    role = require_project_role(db, user, organization_id, project_id)
+    expected = _expected_version(if_match)
+    if command not in {"answer", "reject", "defer", "reopen", "obsolete"}:
+        raise HTTPException(status_code=404, detail="OPL command not found")
+    try:
+        row = transition_opl(
+            db, organization_id=organization_id, project_id=project_id,
+            opl_id=opl_id, actor=user.subject, actor_role=role,
+            expected_version=expected, command=command,
+            rationale=payload.rationale,
+            resolving_requirement_id=payload.resolving_requirement_id,
+        )
+    except Exception as exc:
+        raise _handle_service_error(exc) from exc
+    response.headers["ETag"] = f'"{row.version}"'
+    return row
+
+
+@router.get("/opls/{opl_id}/events", response_model=list[OPLEventOut])
+def list_opl_events_endpoint(
+    organization_id: UUID, project_id: UUID, opl_id: UUID,
+    user: CurrentUser, db: Session = Depends(get_db),
+):
+    require_project_role(db, user, organization_id, project_id)
+    try:
+        return list_opl_events(
+            db, organization_id=organization_id, project_id=project_id, opl_id=opl_id
+        )
+    except Exception as exc:
+        raise _handle_service_error(exc) from exc
+
+
 @router.get("/{requirement_id}", response_model=RequirementOut)
 def get_requirement_endpoint(
     organization_id: UUID, project_id: UUID, requirement_id: UUID,
@@ -399,134 +532,3 @@ def list_requirement_review_decisions_endpoint(
         raise _handle_service_error(exc) from exc
 
 
-@router.get("/opl-policy", response_model=OPLPolicyOut)
-def get_opl_policy_endpoint(
-    organization_id: UUID, project_id: UUID, user: CurrentUser,
-    db: Session = Depends(get_db),
-):
-    require_project_role(db, user, organization_id, project_id)
-    policy = get_opl_policy(db, organization_id=organization_id, project_id=project_id)
-    if policy is None:
-        raise HTTPException(status_code=404, detail="OPL policy not configured")
-    return policy
-
-
-@router.put("/opl-policy", response_model=OPLPolicyOut)
-def set_opl_policy_endpoint(
-    organization_id: UUID, project_id: UUID, payload: OPLPolicyUpsert,
-    user: CurrentUser, db: Session = Depends(get_db),
-):
-    require_project_role(
-        db, user, organization_id, project_id, {"project_owner", "project_manager"}
-    )
-    try:
-        return set_opl_policy(
-            db, organization_id=organization_id, project_id=project_id,
-            actor=user.subject, values=payload.model_dump(),
-        )
-    except Exception as exc:
-        raise _handle_service_error(exc) from exc
-
-
-@router.post("/opls", response_model=OPLOut, status_code=status.HTTP_201_CREATED)
-def create_opl_endpoint(
-    organization_id: UUID, project_id: UUID, payload: OPLCreate,
-    response: Response, user: CurrentUser, db: Session = Depends(get_db),
-):
-    role = require_project_role(db, user, organization_id, project_id)
-    try:
-        row = create_opl(
-            db, organization_id=organization_id, project_id=project_id,
-            actor=user.subject, actor_role=role, values=payload.model_dump(),
-        )
-    except Exception as exc:
-        raise _handle_service_error(exc) from exc
-    response.headers["ETag"] = f'"{row.version}"'
-    return row
-
-
-@router.get("/opls", response_model=list[OPLOut])
-def list_opls_endpoint(
-    organization_id: UUID, project_id: UUID, user: CurrentUser,
-    state: str | None = None, origin_requirement_id: UUID | None = None,
-    db: Session = Depends(get_db),
-):
-    require_project_role(db, user, organization_id, project_id)
-    return list_opls(
-        db, organization_id=organization_id, project_id=project_id,
-        state=state, origin_requirement_id=origin_requirement_id,
-    )
-
-
-@router.get("/opls/{opl_id}", response_model=OPLOut)
-def get_opl_endpoint(
-    organization_id: UUID, project_id: UUID, opl_id: UUID,
-    response: Response, user: CurrentUser, db: Session = Depends(get_db),
-):
-    require_project_role(db, user, organization_id, project_id)
-    try:
-        row = get_opl(db, organization_id=organization_id, project_id=project_id, opl_id=opl_id)
-    except Exception as exc:
-        raise _handle_service_error(exc) from exc
-    response.headers["ETag"] = f'"{row.version}"'
-    return row
-
-
-@router.patch("/opls/{opl_id}", response_model=OPLOut)
-def update_opl_endpoint(
-    organization_id: UUID, project_id: UUID, opl_id: UUID,
-    payload: OPLUpdate, response: Response, user: CurrentUser,
-    if_match: str | None = Header(default=None, alias="If-Match"),
-    db: Session = Depends(get_db),
-):
-    role = require_project_role(db, user, organization_id, project_id)
-    expected = _expected_version(if_match)
-    try:
-        row = update_opl(
-            db, organization_id=organization_id, project_id=project_id,
-            opl_id=opl_id, actor=user.subject, actor_role=role,
-            expected_version=expected, values=payload.model_dump(exclude_unset=True),
-        )
-    except Exception as exc:
-        raise _handle_service_error(exc) from exc
-    response.headers["ETag"] = f'"{row.version}"'
-    return row
-
-
-@router.post("/opls/{opl_id}/transition/{command}", response_model=OPLOut)
-def transition_opl_endpoint(
-    organization_id: UUID, project_id: UUID, opl_id: UUID, command: str,
-    payload: OPLTransitionCommand, response: Response, user: CurrentUser,
-    if_match: str | None = Header(default=None, alias="If-Match"),
-    db: Session = Depends(get_db),
-):
-    role = require_project_role(db, user, organization_id, project_id)
-    expected = _expected_version(if_match)
-    if command not in {"answer", "reject", "defer", "reopen", "obsolete"}:
-        raise HTTPException(status_code=404, detail="OPL command not found")
-    try:
-        row = transition_opl(
-            db, organization_id=organization_id, project_id=project_id,
-            opl_id=opl_id, actor=user.subject, actor_role=role,
-            expected_version=expected, command=command,
-            rationale=payload.rationale,
-            resolving_requirement_id=payload.resolving_requirement_id,
-        )
-    except Exception as exc:
-        raise _handle_service_error(exc) from exc
-    response.headers["ETag"] = f'"{row.version}"'
-    return row
-
-
-@router.get("/opls/{opl_id}/events", response_model=list[OPLEventOut])
-def list_opl_events_endpoint(
-    organization_id: UUID, project_id: UUID, opl_id: UUID,
-    user: CurrentUser, db: Session = Depends(get_db),
-):
-    require_project_role(db, user, organization_id, project_id)
-    try:
-        return list_opl_events(
-            db, organization_id=organization_id, project_id=project_id, opl_id=opl_id
-        )
-    except Exception as exc:
-        raise _handle_service_error(exc) from exc
