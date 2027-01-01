@@ -1044,3 +1044,270 @@ def deactivate_requirement_relationship(
     db.commit()
     db.refresh(row)
     return row
+
+
+class TraceabilityAnalysisLimitError(ValueError):
+    pass
+
+
+def _traceability_scope(
+    db: Session, *, organization_id: UUID, project_id: UUID,
+    relationship_types: list[str],
+):
+    registry = get_relationship_registry(
+        db, organization_id=organization_id, project_id=project_id
+    )
+    if registry is None:
+        raise ValueError("Requirement relationship registry is not configured")
+    definitions = {item["key"]: item for item in (registry.definitions or [])}
+    selected = relationship_types or sorted(definitions)
+    unknown = sorted(set(selected) - set(definitions))
+    if unknown:
+        raise ValueError(f"Unregistered relationship types: {', '.join(unknown)}")
+    edges = db.scalars(select(ReqManRequirementRelationship).where(
+        ReqManRequirementRelationship.organization_id == organization_id,
+        ReqManRequirementRelationship.project_id == project_id,
+        ReqManRequirementRelationship.active.is_(True),
+        ReqManRequirementRelationship.relationship_type.in_(selected),
+    ).order_by(
+        ReqManRequirementRelationship.created_at,
+        ReqManRequirementRelationship.id,
+    ).limit(10001)).all()
+    if len(edges) > 10000:
+        raise TraceabilityAnalysisLimitError(
+            "Project relationship graph exceeds the 10000-edge analysis limit"
+        )
+    return registry, selected, edges
+
+
+def _traceability_requirement_map(
+    db: Session, *, organization_id: UUID, project_id: UUID,
+    requirement_ids: set[UUID],
+):
+    if not requirement_ids:
+        return {}
+    rows = db.scalars(select(ReqManRequirement).where(
+        ReqManRequirement.organization_id == organization_id,
+        ReqManRequirement.project_id == project_id,
+        ReqManRequirement.id.in_(requirement_ids),
+    )).all()
+    return {row.id: row for row in rows}
+
+
+def _traceability_node(row: ReqManRequirement, depth: int) -> dict:
+    return {
+        "requirement_id": row.id,
+        "identifier": row.primary_identifier,
+        "engineering_level": row.engineering_level,
+        "lifecycle_state": row.lifecycle_state,
+        "depth": depth,
+    }
+
+
+def _traceability_edge(edge: ReqManRequirementRelationship, depth: int) -> dict:
+    return {
+        "relationship_id": edge.id,
+        "source_requirement_id": edge.source_requirement_id,
+        "target_requirement_id": edge.target_requirement_id,
+        "relationship_type": edge.relationship_type,
+        "registry_version": edge.registry_version,
+        "source_revision_id": edge.source_revision_id,
+        "target_revision_id": edge.target_revision_id,
+        "depth": depth,
+    }
+
+
+def traverse_requirement_traceability(
+    db: Session, *, organization_id: UUID, project_id: UUID,
+    requirement_id: UUID, direction: str = "both",
+    relationship_types: list[str] | None = None,
+    max_depth: int = 3, max_nodes: int = 200,
+) -> dict:
+    if direction not in {"upstream", "downstream", "both"}:
+        raise ValueError("Unsupported traceability direction")
+    if not 1 <= max_depth <= 10 or not 1 <= max_nodes <= 1000:
+        raise ValueError("Traceability depth or node limit is outside supported bounds")
+    root = _scoped_requirement(db, organization_id, project_id, requirement_id)
+    _, selected, edges = _traceability_scope(
+        db, organization_id=organization_id, project_id=project_id,
+        relationship_types=relationship_types or [],
+    )
+    outgoing: dict[UUID, list[ReqManRequirementRelationship]] = {}
+    incoming: dict[UUID, list[ReqManRequirementRelationship]] = {}
+    for edge in edges:
+        outgoing.setdefault(edge.source_requirement_id, []).append(edge)
+        incoming.setdefault(edge.target_requirement_id, []).append(edge)
+
+    queue: list[tuple[UUID, int, tuple[UUID, ...]]] = [(root.id, 0, (root.id,))]
+    seen = {root.id}
+    node_depth = {root.id: 0}
+    result_edges: dict[UUID, tuple[ReqManRequirementRelationship, int]] = {}
+    cycle_detected = False
+    truncated = False
+    cursor = 0
+    while cursor < len(queue):
+        current_id, depth, path = queue[cursor]
+        cursor += 1
+        if depth >= max_depth:
+            if direction in {"downstream", "both"} and outgoing.get(current_id):
+                truncated = True
+            if direction in {"upstream", "both"} and incoming.get(current_id):
+                truncated = True
+            continue
+        candidates = []
+        if direction in {"downstream", "both"}:
+            candidates.extend((edge, edge.target_requirement_id) for edge in outgoing.get(current_id, []))
+        if direction in {"upstream", "both"}:
+            candidates.extend((edge, edge.source_requirement_id) for edge in incoming.get(current_id, []))
+        for edge, neighbor in candidates:
+            result_edges[edge.id] = (edge, depth + 1)
+            if neighbor in path:
+                cycle_detected = True
+                continue
+            if neighbor in seen:
+                continue
+            if len(seen) >= max_nodes:
+                truncated = True
+                continue
+            seen.add(neighbor)
+            node_depth[neighbor] = depth + 1
+            queue.append((neighbor, depth + 1, path + (neighbor,)))
+
+    requirements = _traceability_requirement_map(
+        db, organization_id=organization_id, project_id=project_id,
+        requirement_ids=seen,
+    )
+    ordered_ids = sorted(
+        (item for item in seen if item != root.id),
+        key=lambda item: (node_depth[item], str(item)),
+    )
+    return {
+        "root_requirement_id": root.id,
+        "direction": direction,
+        "max_depth": max_depth,
+        "truncated": truncated,
+        "cycle_detected": cycle_detected,
+        "nodes": [
+            _traceability_node(requirements[item], node_depth[item])
+            for item in ordered_ids if item in requirements
+        ],
+        "edges": [
+            _traceability_edge(edge, depth)
+            for edge, depth in sorted(
+                result_edges.values(), key=lambda pair: (pair[1], str(pair[0].id))
+            )
+        ],
+    }
+
+
+def build_traceability_matrix(
+    db: Session, *, organization_id: UUID, project_id: UUID,
+    requirement_ids: list[UUID], relationship_types: list[str] | None = None,
+) -> dict:
+    if not requirement_ids or len(requirement_ids) > 500:
+        raise TraceabilityAnalysisLimitError(
+            "Traceability matrix requires between 1 and 500 requirement IDs"
+        )
+    if len(requirement_ids) != len(set(requirement_ids)):
+        raise ValueError("Traceability matrix requirement IDs must be unique")
+    requirements = _traceability_requirement_map(
+        db, organization_id=organization_id, project_id=project_id,
+        requirement_ids=set(requirement_ids),
+    )
+    if len(requirements) != len(requirement_ids):
+        raise RequirementNotFoundError("One or more requirements were not found in this project")
+    _, selected, edges = _traceability_scope(
+        db, organization_id=organization_id, project_id=project_id,
+        relationship_types=relationship_types or [],
+    )
+    selected_ids = set(requirement_ids)
+    cells: dict[tuple[UUID, UUID, str], dict] = {}
+    truncated = False
+    for edge in edges:
+        if edge.source_requirement_id not in selected_ids or edge.target_requirement_id not in selected_ids:
+            continue
+        key = (edge.source_requirement_id, edge.target_requirement_id, edge.relationship_type)
+        cell = cells.setdefault(key, {
+            "source_requirement_id": edge.source_requirement_id,
+            "target_requirement_id": edge.target_requirement_id,
+            "relationship_type": edge.relationship_type,
+            "relationship_ids": [],
+            "registry_versions": [],
+        })
+        cell["relationship_ids"].append(edge.id)
+        if edge.registry_version not in cell["registry_versions"]:
+            cell["registry_versions"].append(edge.registry_version)
+    return {
+        "project_id": project_id,
+        "requirement_ids": requirement_ids,
+        "relationship_types": selected,
+        "cells": list(cells.values()),
+        "truncated": truncated,
+    }
+
+
+def detect_requirement_orphans(
+    db: Session, *, organization_id: UUID, project_id: UUID,
+    direction: str, relationship_types: list[str],
+    requirement_ids: list[UUID] | None = None,
+) -> dict:
+    if direction not in {"upstream", "downstream"}:
+        raise ValueError("Orphan direction must be upstream or downstream")
+    _, selected, edges = _traceability_scope(
+        db, organization_id=organization_id, project_id=project_id,
+        relationship_types=relationship_types,
+    )
+    query = select(ReqManRequirement).where(
+        ReqManRequirement.organization_id == organization_id,
+        ReqManRequirement.project_id == project_id,
+    ).order_by(ReqManRequirement.primary_identifier).limit(1001)
+    if requirement_ids is not None:
+        if len(requirement_ids) > 1000:
+            raise TraceabilityAnalysisLimitError("Orphan analysis accepts at most 1000 requirement IDs")
+        if len(requirement_ids) != len(set(requirement_ids)):
+            raise ValueError("Orphan analysis requirement IDs must be unique")
+        query = query.where(ReqManRequirement.id.in_(requirement_ids))
+    rows = db.scalars(query).all()
+    if len(rows) > 1000:
+        raise TraceabilityAnalysisLimitError(
+            "Project has more than 1000 requirements; provide a bounded requirement_ids selection"
+        )
+    connected = set()
+    for edge in edges:
+        connected.add(
+            edge.target_requirement_id if direction == "upstream"
+            else edge.source_requirement_id
+        )
+    orphans = [
+        _traceability_node(row, 0)
+        for row in rows if row.id not in connected
+    ]
+    return {
+        "project_id": project_id,
+        "direction": direction,
+        "relationship_types": selected,
+        "examined_count": len(rows),
+        "orphans": orphans,
+        "truncated": False,
+    }
+
+
+def analyze_requirement_impact(
+    db: Session, *, organization_id: UUID, project_id: UUID,
+    requirement_id: UUID, max_depth: int = 5, max_nodes: int = 200,
+    relationship_types: list[str] | None = None,
+) -> dict:
+    result = traverse_requirement_traceability(
+        db, organization_id=organization_id, project_id=project_id,
+        requirement_id=requirement_id, direction="downstream",
+        relationship_types=relationship_types or [],
+        max_depth=max_depth, max_nodes=max_nodes,
+    )
+    return {
+        "root_requirement_id": result["root_requirement_id"],
+        "max_depth": max_depth,
+        "truncated": result["truncated"],
+        "cycle_detected": result["cycle_detected"],
+        "impacted_requirements": result["nodes"],
+        "paths": result["edges"],
+    }
