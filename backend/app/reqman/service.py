@@ -11,6 +11,7 @@ from app.models import (
     ReqManLifecyclePolicy, ReqManRequirement, ReqManRequirementIdentifier,
     ReqManRequirementRevision, ReqManRequirementLifecycleEvent,
     ReqManRequirementReviewDecision, ReqManOPLPolicy, ReqManOPL, ReqManOPLEvent,
+    ReqManRelationshipTypeRegistry, ReqManRequirementRelationship,
 )
 
 
@@ -872,3 +873,170 @@ def list_opl_events(db: Session, *, organization_id: UUID, project_id: UUID, opl
         ReqManOPLEvent.project_id == project_id,
         ReqManOPLEvent.opl_id == opl_id,
     ).order_by(ReqManOPLEvent.created_at, ReqManOPLEvent.id)).all()
+
+
+class RelationshipNotFoundError(LookupError):
+    pass
+
+
+def get_relationship_registry(db: Session, *, organization_id: UUID, project_id: UUID):
+    return db.scalar(select(ReqManRelationshipTypeRegistry).where(
+        ReqManRelationshipTypeRegistry.organization_id == organization_id,
+        ReqManRelationshipTypeRegistry.project_id == project_id,
+    ))
+
+
+def set_relationship_registry(db: Session, *, organization_id: UUID, project_id: UUID,
+                              actor: str, values: dict) -> ReqManRelationshipTypeRegistry:
+    project = db.scalar(select(Project).where(
+        Project.id == project_id, Project.organization_id == organization_id
+    ))
+    if project is None:
+        raise RequirementNotFoundError("Project not found")
+    definitions = values["definitions"]
+    keys = [item["key"] for item in definitions]
+    if len(keys) != len(set(keys)):
+        raise ValueError("Relationship type keys must be unique")
+    row = db.scalar(select(ReqManRelationshipTypeRegistry).where(
+        ReqManRelationshipTypeRegistry.organization_id == organization_id,
+        ReqManRelationshipTypeRegistry.project_id == project_id,
+    ).with_for_update())
+    if row is None:
+        row = ReqManRelationshipTypeRegistry(
+            organization_id=organization_id, project_id=project_id,
+            registry_id=values["registry_id"],
+            registry_version=values["registry_version"],
+            definitions=definitions, updated_by=actor,
+        )
+        db.add(row)
+    else:
+        row.registry_id = values["registry_id"]
+        row.registry_version = values["registry_version"]
+        row.definitions = definitions
+        row.updated_by = actor
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def create_requirement_relationship(
+    db: Session, *, organization_id: UUID, project_id: UUID,
+    actor: str, values: dict,
+) -> ReqManRequirementRelationship:
+    registry = get_relationship_registry(
+        db, organization_id=organization_id, project_id=project_id
+    )
+    if registry is None:
+        raise ValueError("Requirement relationship registry is not configured")
+    definitions = {
+        item["key"]: item for item in (registry.definitions or [])
+    }
+    relationship_type = values["relationship_type"]
+    definition = definitions.get(relationship_type)
+    if definition is None:
+        raise ValueError("Relationship type is not registered for this project")
+
+    source_id = values["source_requirement_id"]
+    target_id = values["target_requirement_id"]
+    if source_id == target_id:
+        raise ValueError("A requirement cannot relate to itself")
+    source = _scoped_requirement(db, organization_id, project_id, source_id)
+    target = _scoped_requirement(db, organization_id, project_id, target_id)
+
+    source_revision_id = values.get("source_revision_id")
+    target_revision_id = values.get("target_revision_id")
+    if definition.get("require_source_revision") and source_revision_id is None:
+        raise ValueError("Relationship type requires a source revision")
+    if definition.get("require_target_revision") and target_revision_id is None:
+        raise ValueError("Relationship type requires a target revision")
+    for revision_id, requirement in (
+        (source_revision_id, source), (target_revision_id, target)
+    ):
+        if revision_id is not None:
+            revision = db.scalar(select(ReqManRequirementRevision).where(
+                ReqManRequirementRevision.id == revision_id,
+                ReqManRequirementRevision.requirement_id == requirement.id,
+            ))
+            if revision is None:
+                raise ValueError("Relationship revision must belong to its endpoint requirement")
+    if definition.get("allowed_source_levels") and source.engineering_level not in definition["allowed_source_levels"]:
+        raise ValueError("Source requirement level is not allowed by relationship type")
+    if definition.get("allowed_target_levels") and target.engineering_level not in definition["allowed_target_levels"]:
+        raise ValueError("Target requirement level is not allowed by relationship type")
+    if not definition.get("allow_same_level", True) and source.engineering_level == target.engineering_level:
+        raise ValueError("Relationship type does not allow endpoints at the same engineering level")
+
+    if definition.get("direction") == "symmetric":
+        if str(source_id) > str(target_id):
+            source_id, target_id = target_id, source_id
+            source_revision_id, target_revision_id = target_revision_id, source_revision_id
+
+    existing = db.scalar(select(ReqManRequirementRelationship).where(
+        ReqManRequirementRelationship.organization_id == organization_id,
+        ReqManRequirementRelationship.project_id == project_id,
+        ReqManRequirementRelationship.relationship_type == relationship_type,
+        ReqManRequirementRelationship.source_requirement_id == source_id,
+        ReqManRequirementRelationship.target_requirement_id == target_id,
+        ReqManRequirementRelationship.source_revision_id == source_revision_id
+        if source_revision_id is not None else ReqManRequirementRelationship.source_revision_id.is_(None),
+        ReqManRequirementRelationship.target_revision_id == target_revision_id
+        if target_revision_id is not None else ReqManRequirementRelationship.target_revision_id.is_(None),
+        ReqManRequirementRelationship.active.is_(True),
+    ))
+    if existing is not None:
+        raise ValueError("An active relationship with the same endpoints and type already exists")
+
+    row = ReqManRequirementRelationship(
+        organization_id=organization_id, project_id=project_id,
+        source_requirement_id=source_id, target_requirement_id=target_id,
+        source_revision_id=source_revision_id, target_revision_id=target_revision_id,
+        relationship_type=relationship_type, registry_version=registry.registry_version,
+        rationale=values.get("rationale"), active=True, created_by=actor,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def list_requirement_relationships(
+    db: Session, *, organization_id: UUID, project_id: UUID,
+    requirement_id: UUID, include_inactive: bool = False,
+):
+    _scoped_requirement(db, organization_id, project_id, requirement_id)
+    query = select(ReqManRequirementRelationship).where(
+        ReqManRequirementRelationship.organization_id == organization_id,
+        ReqManRequirementRelationship.project_id == project_id,
+        (ReqManRequirementRelationship.source_requirement_id == requirement_id)
+        | (ReqManRequirementRelationship.target_requirement_id == requirement_id),
+    )
+    if not include_inactive:
+        query = query.where(ReqManRequirementRelationship.active.is_(True))
+    return db.scalars(query.order_by(
+        ReqManRequirementRelationship.created_at, ReqManRequirementRelationship.id
+    )).all()
+
+
+def deactivate_requirement_relationship(
+    db: Session, *, organization_id: UUID, project_id: UUID,
+    relationship_id: UUID, actor: str, reason: str,
+) -> ReqManRequirementRelationship:
+    row = db.scalar(select(ReqManRequirementRelationship).where(
+        ReqManRequirementRelationship.id == relationship_id,
+        ReqManRequirementRelationship.organization_id == organization_id,
+        ReqManRequirementRelationship.project_id == project_id,
+    ).with_for_update())
+    if row is None:
+        raise RelationshipNotFoundError("Requirement relationship not found")
+    if not row.active:
+        raise ValueError("Requirement relationship is already inactive")
+    reason = reason.strip()
+    if not reason:
+        raise ValueError("Relationship deactivation reason must not be blank")
+    row.active = False
+    row.deactivated_by = actor
+    row.deactivated_at = datetime.now(timezone.utc)
+    row.deactivation_reason = reason
+    db.commit()
+    db.refresh(row)
+    return row
