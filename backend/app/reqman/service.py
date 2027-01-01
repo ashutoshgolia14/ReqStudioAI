@@ -1138,7 +1138,9 @@ def traverse_requirement_traceability(
         outgoing.setdefault(edge.source_requirement_id, []).append(edge)
         incoming.setdefault(edge.target_requirement_id, []).append(edge)
 
-    queue: list[tuple[UUID, int, tuple[UUID, ...]]] = [(root.id, 0, (root.id,))]
+    queue: list[tuple[UUID, int, tuple[UUID, ...], tuple[UUID, ...]]] = [
+        (root.id, 0, (root.id,), ())
+    ]
     seen = {root.id}
     node_depth = {root.id: 0}
     result_edges: dict[UUID, tuple[ReqManRequirementRelationship, int]] = {}
@@ -1146,7 +1148,7 @@ def traverse_requirement_traceability(
     truncated = False
     cursor = 0
     while cursor < len(queue):
-        current_id, depth, path = queue[cursor]
+        current_id, depth, path, path_edge_ids = queue[cursor]
         cursor += 1
         if depth >= max_depth:
             if direction in {"downstream", "both"} and outgoing.get(current_id):
@@ -1162,7 +1164,8 @@ def traverse_requirement_traceability(
         for edge, neighbor in candidates:
             result_edges[edge.id] = (edge, depth + 1)
             if neighbor in path:
-                cycle_detected = True
+                if edge.id not in path_edge_ids:
+                    cycle_detected = True
                 continue
             if neighbor in seen:
                 continue
@@ -1171,7 +1174,9 @@ def traverse_requirement_traceability(
                 continue
             seen.add(neighbor)
             node_depth[neighbor] = depth + 1
-            queue.append((neighbor, depth + 1, path + (neighbor,)))
+            queue.append((
+                neighbor, depth + 1, path + (neighbor,), path_edge_ids + (edge.id,)
+            ))
 
     requirements = _traceability_requirement_map(
         db, organization_id=organization_id, project_id=project_id,
