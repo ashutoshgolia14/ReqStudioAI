@@ -481,3 +481,94 @@ class RelationshipOut(BaseModel):
 
 class RelationshipDeactivation(BaseModel):
     reason: str = Field(min_length=1, max_length=4000)
+
+
+TraceabilityDirection = Literal["upstream", "downstream", "both"]
+
+
+class TraceabilityTraversalRequest(BaseModel):
+    direction: TraceabilityDirection = "both"
+    relationship_types: list[str] = Field(default_factory=list, max_length=50)
+    max_depth: int = Field(default=3, ge=1, le=10)
+    max_nodes: int = Field(default=200, ge=1, le=1000)
+
+
+class TraceabilityMatrixRequest(BaseModel):
+    requirement_ids: list[UUID] = Field(min_length=1, max_length=500)
+    relationship_types: list[str] = Field(default_factory=list, max_length=50)
+
+
+class OrphanDetectionRequest(BaseModel):
+    direction: Literal["upstream", "downstream"] = "upstream"
+    relationship_types: list[str] = Field(min_length=1, max_length=50)
+    requirement_ids: list[UUID] | None = Field(default=None, max_length=1000)
+
+
+class TraceabilityNodeOut(BaseModel):
+    requirement_id: UUID
+    identifier: str
+    engineering_level: str
+    lifecycle_state: str
+    depth: int
+
+
+class TraceabilityEdgeOut(BaseModel):
+    relationship_id: UUID
+    source_requirement_id: UUID
+    target_requirement_id: UUID
+    relationship_type: str
+    registry_version: str
+    source_revision_id: UUID | None
+    target_revision_id: UUID | None
+    depth: int
+
+
+class TraceabilityTraversalOut(BaseModel):
+    root_requirement_id: UUID
+    direction: TraceabilityDirection
+    max_depth: int
+    truncated: bool
+    cycle_detected: bool
+    nodes: list[TraceabilityNodeOut]
+    edges: list[TraceabilityEdgeOut]
+
+
+class TraceabilityMatrixCellOut(BaseModel):
+    source_requirement_id: UUID
+    target_requirement_id: UUID
+    relationship_type: str
+    relationship_ids: list[UUID]
+    registry_versions: list[str]
+
+
+class TraceabilityMatrixOut(BaseModel):
+    project_id: UUID
+    requirement_ids: list[UUID]
+    relationship_types: list[str]
+    cells: list[TraceabilityMatrixCellOut]
+    truncated: bool
+
+
+class OrphanRequirementOut(BaseModel):
+    requirement_id: UUID
+    identifier: str
+    engineering_level: str
+    lifecycle_state: str
+
+
+class OrphanDetectionOut(BaseModel):
+    project_id: UUID
+    direction: Literal["upstream", "downstream"]
+    relationship_types: list[str]
+    examined_count: int
+    orphans: list[OrphanRequirementOut]
+    truncated: bool
+
+
+class ImpactAnalysisOut(BaseModel):
+    root_requirement_id: UUID
+    max_depth: int
+    truncated: bool
+    cycle_detected: bool
+    impacted_requirements: list[TraceabilityNodeOut]
+    paths: list[TraceabilityEdgeOut]
