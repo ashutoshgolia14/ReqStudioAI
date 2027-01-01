@@ -366,3 +366,84 @@ class ReqManRequirementReviewDecision(Base):
     version_before: Mapped[int] = mapped_column(Integer, nullable=False)
     version_after: Mapped[int] = mapped_column(Integer, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class ReqManOPLPolicy(Base):
+    """Project-scoped OPL lifecycle and classification policy."""
+
+    __tablename__ = "reqman_opl_policies"
+    __table_args__ = (
+        UniqueConstraint("project_id", name="uq_reqman_opl_policy_project"),
+        Index("ix_reqman_opl_policy_project", "project_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False)
+    project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id", ondelete="RESTRICT"), nullable=False)
+    policy_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    policy_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    policy_data: Mapped[dict] = mapped_column(JSON, nullable=False)
+    updated_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
+
+
+class ReqManOPL(Base):
+    """Project-scoped open point raised against an originating requirement."""
+
+    __tablename__ = "reqman_opls"
+    __table_args__ = (
+        CheckConstraint("state IN ('Open', 'Answered', 'Rejected', 'Deferred', 'Obsolete')", name="ck_reqman_opl_state"),
+        CheckConstraint("version >= 1", name="ck_reqman_opl_version_positive"),
+        CheckConstraint("length(trim(title)) > 0", name="ck_reqman_opl_title_nonempty"),
+        CheckConstraint("length(trim(question)) > 0", name="ck_reqman_opl_question_nonempty"),
+        Index("ix_reqman_opls_project_state", "project_id", "state"),
+        Index("ix_reqman_opls_origin_requirement", "origin_requirement_id"),
+        Index("ix_reqman_opls_resolving_requirement", "resolving_requirement_id"),
+        Index("ix_reqman_opls_duplicate_of", "duplicate_of_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False)
+    project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id", ondelete="RESTRICT"), nullable=False)
+    origin_requirement_id: Mapped[UUID] = mapped_column(ForeignKey("reqman_requirements.id", ondelete="RESTRICT"), nullable=False)
+    origin_revision_id: Mapped[UUID | None] = mapped_column(ForeignKey("reqman_requirement_revisions.id", ondelete="RESTRICT"))
+    resolving_requirement_id: Mapped[UUID | None] = mapped_column(ForeignKey("reqman_requirements.id", ondelete="RESTRICT"))
+    duplicate_of_id: Mapped[UUID | None] = mapped_column(ForeignKey("reqman_opls.id", ondelete="RESTRICT"))
+    title: Mapped[str] = mapped_column(String(300), nullable=False)
+    question: Mapped[str] = mapped_column(Text, nullable=False)
+    category: Mapped[str] = mapped_column(String(100), nullable=False)
+    priority: Mapped[str] = mapped_column(String(40), nullable=False)
+    state: Mapped[str] = mapped_column(String(20), nullable=False, default="Open")
+    responsible_subject: Mapped[str | None] = mapped_column(String(255))
+    due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    resolution: Mapped[str | None] = mapped_column(Text)
+    resolved_by_subject: Mapped[str | None] = mapped_column(String(255))
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    updated_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
+
+
+class ReqManOPLEvent(Base):
+    """Append-only OPL lifecycle event."""
+
+    __tablename__ = "reqman_opl_events"
+    __table_args__ = (
+        Index("ix_reqman_opl_events_opl_time", "opl_id", "created_at"),
+        Index("ix_reqman_opl_events_project_time", "project_id", "created_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False)
+    project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id", ondelete="RESTRICT"), nullable=False)
+    opl_id: Mapped[UUID] = mapped_column(ForeignKey("reqman_opls.id", ondelete="RESTRICT"), nullable=False)
+    command: Mapped[str] = mapped_column(String(40), nullable=False)
+    from_state: Mapped[str | None] = mapped_column(String(20))
+    to_state: Mapped[str] = mapped_column(String(20), nullable=False)
+    actor_subject: Mapped[str] = mapped_column(String(255), nullable=False)
+    rationale: Mapped[str | None] = mapped_column(Text)
+    version_before: Mapped[int] = mapped_column(Integer, nullable=False)
+    version_after: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
