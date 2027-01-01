@@ -447,3 +447,56 @@ class ReqManOPLEvent(Base):
     version_before: Mapped[int] = mapped_column(Integer, nullable=False)
     version_after: Mapped[int] = mapped_column(Integer, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class ReqManRelationshipTypeRegistry(Base):
+    """Versioned project-scoped relationship type definitions."""
+
+    __tablename__ = "reqman_relationship_type_registries"
+    __table_args__ = (
+        UniqueConstraint("project_id", name="uq_reqman_relationship_registry_project"),
+        Index("ix_reqman_relationship_registry_project", "project_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False)
+    project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id", ondelete="RESTRICT"), nullable=False)
+    registry_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    registry_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    definitions: Mapped[list] = mapped_column(JSON, nullable=False)
+    updated_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
+
+
+class ReqManRequirementRelationship(Base):
+    """Typed project-scoped relationship between requirement identities/revisions."""
+
+    __tablename__ = "reqman_requirement_relationships"
+    __table_args__ = (
+        UniqueConstraint(
+            "project_id", "relationship_type", "source_requirement_id",
+            "target_requirement_id", "source_revision_id", "target_revision_id",
+            name="uq_reqman_relationship_edge",
+        ),
+        CheckConstraint("source_requirement_id <> target_requirement_id", name="ck_reqman_relationship_not_self"),
+        Index("ix_reqman_relationship_source", "project_id", "source_requirement_id"),
+        Index("ix_reqman_relationship_target", "project_id", "target_requirement_id"),
+        Index("ix_reqman_relationship_type", "project_id", "relationship_type"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False)
+    project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id", ondelete="RESTRICT"), nullable=False)
+    source_requirement_id: Mapped[UUID] = mapped_column(ForeignKey("reqman_requirements.id", ondelete="RESTRICT"), nullable=False)
+    target_requirement_id: Mapped[UUID] = mapped_column(ForeignKey("reqman_requirements.id", ondelete="RESTRICT"), nullable=False)
+    source_revision_id: Mapped[UUID | None] = mapped_column(ForeignKey("reqman_requirement_revisions.id", ondelete="RESTRICT"))
+    target_revision_id: Mapped[UUID | None] = mapped_column(ForeignKey("reqman_requirement_revisions.id", ondelete="RESTRICT"))
+    relationship_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    registry_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    rationale: Mapped[str | None] = mapped_column(Text)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+    deactivated_by: Mapped[str | None] = mapped_column(String(255))
+    deactivated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deactivation_reason: Mapped[str | None] = mapped_column(Text)
