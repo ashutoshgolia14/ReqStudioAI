@@ -17,7 +17,9 @@ from app.reqman.schemas import (
     RequirementLifecycleEventOut, RequirementReviewDecisionOut,
     OPLPolicyUpsert, OPLPolicyOut, OPLCreate, OPLUpdate, OPLTransitionCommand,
     OPLOut, OPLEventOut, RelationshipRegistryUpsert, RelationshipCreate,
-    RelationshipOut, RelationshipDeactivation,
+    RelationshipOut, RelationshipDeactivation, TraceabilityTraversalOut,
+    TraceabilityTraversalRequest, TraceabilityMatrixRequest, TraceabilityMatrixOut,
+    OrphanDetectionRequest, OrphanDetectionOut, ImpactAnalysisOut,
 )
 from app.reqman.service import (
     InvalidRevisionHistory, RequirementNotFoundError, RequirementVersionConflict,
@@ -31,6 +33,8 @@ from app.reqman.service import (
     get_relationship_registry, set_relationship_registry,
     create_requirement_relationship, list_requirement_relationships,
     deactivate_requirement_relationship, RelationshipNotFoundError,
+    traverse_requirement_traceability, build_traceability_matrix,
+    detect_requirement_orphans, analyze_requirement_impact,
 )
 
 router = APIRouter(
@@ -397,6 +401,75 @@ def deactivate_requirement_relationship_endpoint(
         return deactivate_requirement_relationship(
             db, organization_id=organization_id, project_id=project_id,
             relationship_id=relationship_id, actor=user.subject, reason=payload.reason,
+        )
+    except Exception as exc:
+        raise _handle_service_error(exc) from exc
+
+
+
+@router.get("/{requirement_id}/traceability", response_model=TraceabilityTraversalOut)
+def traceability_traversal_endpoint(
+    organization_id: UUID, project_id: UUID, requirement_id: UUID,
+    user: CurrentUser, request: TraceabilityTraversalRequest = Depends(),
+    db: Session = Depends(get_db),
+):
+    require_project_role(db, user, organization_id, project_id)
+    try:
+        return traverse_requirement_traceability(
+            db, organization_id=organization_id, project_id=project_id,
+            requirement_id=requirement_id, direction=request.direction,
+            relationship_types=request.relationship_types,
+            max_depth=request.max_depth, max_nodes=request.max_nodes,
+        )
+    except Exception as exc:
+        raise _handle_service_error(exc) from exc
+
+
+@router.post("/traceability/matrix", response_model=TraceabilityMatrixOut)
+def traceability_matrix_endpoint(
+    organization_id: UUID, project_id: UUID, payload: TraceabilityMatrixRequest,
+    user: CurrentUser, db: Session = Depends(get_db),
+):
+    require_project_role(db, user, organization_id, project_id)
+    try:
+        return build_traceability_matrix(
+            db, organization_id=organization_id, project_id=project_id,
+            requirement_ids=payload.requirement_ids,
+            relationship_types=payload.relationship_types,
+        )
+    except Exception as exc:
+        raise _handle_service_error(exc) from exc
+
+
+@router.post("/traceability/orphans", response_model=OrphanDetectionOut)
+def traceability_orphans_endpoint(
+    organization_id: UUID, project_id: UUID, payload: OrphanDetectionRequest,
+    user: CurrentUser, db: Session = Depends(get_db),
+):
+    require_project_role(db, user, organization_id, project_id)
+    try:
+        return detect_requirement_orphans(
+            db, organization_id=organization_id, project_id=project_id,
+            direction=payload.direction, relationship_types=payload.relationship_types,
+            requirement_ids=payload.requirement_ids,
+        )
+    except Exception as exc:
+        raise _handle_service_error(exc) from exc
+
+
+@router.get("/{requirement_id}/impact", response_model=ImpactAnalysisOut)
+def requirement_impact_endpoint(
+    organization_id: UUID, project_id: UUID, requirement_id: UUID,
+    user: CurrentUser, max_depth: int = 5, max_nodes: int = 200,
+    relationship_types: list[str] = [],
+    db: Session = Depends(get_db),
+):
+    require_project_role(db, user, organization_id, project_id)
+    try:
+        return analyze_requirement_impact(
+            db, organization_id=organization_id, project_id=project_id,
+            requirement_id=requirement_id, max_depth=max_depth,
+            max_nodes=max_nodes, relationship_types=relationship_types,
         )
     except Exception as exc:
         raise _handle_service_error(exc) from exc
