@@ -1277,6 +1277,10 @@ def detect_requirement_orphans(
         raise TraceabilityAnalysisLimitError(
             "Project has more than 1000 requirements; provide a bounded requirement_ids selection"
         )
+    if requirement_ids is not None and len(rows) != len(requirement_ids):
+        raise RequirementNotFoundError(
+            "One or more requirements were not found in this project"
+        )
     connected = set()
     for edge in edges:
         connected.add(
