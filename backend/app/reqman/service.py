@@ -11,6 +11,7 @@ from app.models import (
     ReqManLifecyclePolicy, ReqManRequirement, ReqManRequirementIdentifier,
     ReqManRequirementRevision, ReqManRequirementLifecycleEvent,
     ReqManRequirementReviewDecision, ReqManOPLPolicy, ReqManOPL, ReqManOPLEvent,
+    ReqManOPLDuplicateCandidate, ReqManOPLDuplicateLink,
     ReqManRelationshipTypeRegistry, ReqManRequirementRelationship,
 )
 
@@ -877,6 +878,171 @@ def list_opl_events(db: Session, *, organization_id: UUID, project_id: UUID, opl
         ReqManOPLEvent.project_id == project_id,
         ReqManOPLEvent.opl_id == opl_id,
     ).order_by(ReqManOPLEvent.created_at, ReqManOPLEvent.id)).all()
+
+
+
+class OPLDuplicateConflict(RuntimeError):
+    pass
+
+
+def nominate_opl_duplicate(
+    db: Session, *, organization_id: UUID, project_id: UUID,
+    candidate_opl_id: UUID, canonical_opl_id: UUID, actor: str,
+    actor_role: str, expected_candidate_version: int, rationale: str,
+) -> ReqManOPLDuplicateCandidate:
+    if actor_role not in {"engineer", "reviewer", "project_manager", "project_owner", "org_admin"}:
+        raise PermissionError("Role is not authorized to nominate OPL duplicates")
+    reason = (rationale or "").strip()
+    if not reason:
+        raise ValueError("Duplicate nomination rationale must not be blank")
+    if candidate_opl_id == canonical_opl_id:
+        raise ValueError("An OPL cannot be nominated as a duplicate of itself")
+    candidate = _scoped_opl(db, organization_id, project_id, candidate_opl_id)
+    canonical = _scoped_opl(db, organization_id, project_id, canonical_opl_id)
+    if candidate.version != expected_candidate_version:
+        raise OPLDuplicateConflict("Candidate OPL changed; reload before nominating")
+    if candidate.duplicate_of_id is not None:
+        raise OPLDuplicateConflict("Candidate OPL is already linked as a duplicate")
+    if candidate.state not in {"Open", "Deferred"} or canonical.state not in {"Open", "Deferred"}:
+        raise ValueError("Only unresolved Open or Deferred OPLs can be nominated as duplicates")
+    if canonical.duplicate_of_id is not None:
+        raise ValueError("Canonical OPL cannot itself be a duplicate")
+    existing = db.scalar(select(ReqManOPLDuplicateLink).where(
+        ReqManOPLDuplicateLink.organization_id == organization_id,
+        ReqManOPLDuplicateLink.project_id == project_id,
+        ReqManOPLDuplicateLink.duplicate_opl_id == candidate_opl_id,
+    ))
+    if existing is not None:
+        raise OPLDuplicateConflict("Candidate OPL already has a confirmed duplicate link")
+    pending = db.scalar(select(ReqManOPLDuplicateCandidate).where(
+        ReqManOPLDuplicateCandidate.organization_id == organization_id,
+        ReqManOPLDuplicateCandidate.project_id == project_id,
+        ReqManOPLDuplicateCandidate.candidate_opl_id == candidate_opl_id,
+        ReqManOPLDuplicateCandidate.canonical_opl_id == canonical_opl_id,
+        ReqManOPLDuplicateCandidate.status == "Pending",
+    ))
+    if pending is not None:
+        raise OPLDuplicateConflict("A pending nomination already exists for this OPL pair")
+    nomination = ReqManOPLDuplicateCandidate(
+        organization_id=organization_id, project_id=project_id,
+        candidate_opl_id=candidate_opl_id, canonical_opl_id=canonical_opl_id,
+        status="Pending", rationale=reason, nominated_by=actor,
+        candidate_version=candidate.version, canonical_version=canonical.version,
+    )
+    db.add(nomination)
+    db.flush()
+    db.add(ReqManOPLEvent(
+        organization_id=organization_id, project_id=project_id,
+        opl_id=candidate_opl_id, command="duplicate_nominated",
+        from_state=candidate.state, to_state=candidate.state, actor_subject=actor,
+        rationale=reason, version_before=candidate.version,
+        version_after=candidate.version,
+    ))
+    db.commit()
+    db.refresh(nomination)
+    return nomination
+
+
+def decide_opl_duplicate(
+    db: Session, *, organization_id: UUID, project_id: UUID,
+    candidate_id: UUID, actor: str, actor_role: str,
+    decision: str, rationale: str,
+) -> ReqManOPLDuplicateCandidate:
+    if actor_role not in {"reviewer", "project_manager", "project_owner", "org_admin"}:
+        raise PermissionError("Role is not authorized to confirm or reject OPL duplicates")
+    if decision not in {"confirm", "reject"}:
+        raise ValueError("Duplicate decision must be confirm or reject")
+    reason = (rationale or "").strip()
+    if not reason:
+        raise ValueError("Duplicate decision rationale must not be blank")
+    nomination = db.scalar(select(ReqManOPLDuplicateCandidate).where(
+        ReqManOPLDuplicateCandidate.id == candidate_id,
+        ReqManOPLDuplicateCandidate.organization_id == organization_id,
+        ReqManOPLDuplicateCandidate.project_id == project_id,
+    ).with_for_update())
+    if nomination is None:
+        raise OPLNotFoundError("OPL duplicate nomination not found")
+    if nomination.status != "Pending":
+        raise OPLDuplicateConflict("OPL duplicate nomination has already been decided")
+    candidate = _scoped_opl(db, organization_id, project_id, nomination.candidate_opl_id)
+    canonical = _scoped_opl(db, organization_id, project_id, nomination.canonical_opl_id)
+    if candidate.version != nomination.candidate_version or canonical.version != nomination.canonical_version:
+        raise OPLDuplicateConflict("One or both OPLs changed after nomination; create a fresh nomination")
+    if candidate.duplicate_of_id is not None or canonical.duplicate_of_id is not None:
+        raise OPLDuplicateConflict("Duplicate nomination no longer has a canonical OPL endpoint")
+    if candidate.state not in {"Open", "Deferred"} or canonical.state not in {"Open", "Deferred"}:
+        raise OPLDuplicateConflict("Only unresolved OPLs can be confirmed as duplicates")
+
+    if decision == "confirm":
+        link = ReqManOPLDuplicateLink(
+            organization_id=organization_id, project_id=project_id,
+            duplicate_opl_id=candidate.id, canonical_opl_id=canonical.id,
+            candidate_id=nomination.id, confirmed_by=actor, rationale=reason,
+            duplicate_version_before=candidate.version,
+            duplicate_version_after=candidate.version + 1,
+            canonical_version=canonical.version,
+        )
+        db.add(link)
+        result = db.execute(update(ReqManOPL).where(
+            ReqManOPL.id == candidate.id,
+            ReqManOPL.organization_id == organization_id,
+            ReqManOPL.project_id == project_id,
+            ReqManOPL.version == nomination.candidate_version,
+            ReqManOPL.duplicate_of_id.is_(None),
+        ).values(
+            duplicate_of_id=canonical.id, version=candidate.version + 1,
+            updated_by=actor, updated_at=datetime.now(timezone.utc),
+        ))
+        if result.rowcount != 1:
+            db.rollback()
+            raise OPLDuplicateConflict("Candidate OPL changed during duplicate confirmation")
+        db.add(ReqManOPLEvent(
+            organization_id=organization_id, project_id=project_id,
+            opl_id=candidate.id, command="duplicate_confirmed",
+            from_state=candidate.state, to_state=candidate.state, actor_subject=actor,
+            rationale=reason, version_before=candidate.version,
+            version_after=candidate.version + 1,
+        ))
+        nomination.status = "Confirmed"
+    else:
+        db.add(ReqManOPLEvent(
+            organization_id=organization_id, project_id=project_id,
+            opl_id=candidate.id, command="duplicate_rejected",
+            from_state=candidate.state, to_state=candidate.state, actor_subject=actor,
+            rationale=reason, version_before=candidate.version,
+            version_after=candidate.version,
+        ))
+        nomination.status = "Rejected"
+    nomination.decided_by = actor
+    nomination.decision_rationale = reason
+    nomination.decided_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(nomination)
+    return nomination
+
+
+def list_opl_duplicate_candidates(
+    db: Session, *, organization_id: UUID, project_id: UUID, opl_id: UUID,
+):
+    _scoped_opl(db, organization_id, project_id, opl_id)
+    return db.scalars(select(ReqManOPLDuplicateCandidate).where(
+        ReqManOPLDuplicateCandidate.organization_id == organization_id,
+        ReqManOPLDuplicateCandidate.project_id == project_id,
+        (ReqManOPLDuplicateCandidate.candidate_opl_id == opl_id)
+        | (ReqManOPLDuplicateCandidate.canonical_opl_id == opl_id),
+    ).order_by(ReqManOPLDuplicateCandidate.created_at, ReqManOPLDuplicateCandidate.id)).all()
+
+
+def list_opl_duplicate_links(
+    db: Session, *, organization_id: UUID, project_id: UUID, opl_id: UUID,
+):
+    _scoped_opl(db, organization_id, project_id, opl_id)
+    return db.scalars(select(ReqManOPLDuplicateLink).where(
+        ReqManOPLDuplicateLink.organization_id == organization_id,
+        ReqManOPLDuplicateLink.project_id == project_id,
+        (ReqManOPLDuplicateLink.duplicate_opl_id == opl_id)
+        | (ReqManOPLDuplicateLink.canonical_opl_id == opl_id),
+    ).order_by(ReqManOPLDuplicateLink.created_at, ReqManOPLDuplicateLink.id)).all()
 
 
 class RelationshipNotFoundError(LookupError):
