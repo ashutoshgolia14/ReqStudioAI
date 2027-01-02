@@ -452,6 +452,57 @@ class ReqManOPLEvent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
 
 
+class ReqManOPLDuplicateCandidate(Base):
+    """Human-reviewable nomination that two project OPLs describe the same open point."""
+
+    __tablename__ = "reqman_opl_duplicate_candidates"
+    __table_args__ = (
+        CheckConstraint("candidate_opl_id <> canonical_opl_id", name="ck_reqman_opl_duplicate_candidate_not_self"),
+        CheckConstraint("status IN ('Pending', 'Confirmed', 'Rejected')", name="ck_reqman_opl_duplicate_candidate_status"),
+        UniqueConstraint("project_id", "candidate_opl_id", "canonical_opl_id", name="uq_reqman_opl_duplicate_candidate_pair"),
+        Index("ix_reqman_opl_duplicate_candidate_status", "project_id", "status"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False)
+    project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id", ondelete="RESTRICT"), nullable=False)
+    candidate_opl_id: Mapped[UUID] = mapped_column(ForeignKey("reqman_opls.id", ondelete="RESTRICT"), nullable=False)
+    canonical_opl_id: Mapped[UUID] = mapped_column(ForeignKey("reqman_opls.id", ondelete="RESTRICT"), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="Pending")
+    rationale: Mapped[str] = mapped_column(Text, nullable=False)
+    nominated_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    candidate_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    canonical_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    decided_by: Mapped[str | None] = mapped_column(String(255))
+    decision_rationale: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ReqManOPLDuplicateLink(Base):
+    """Immutable audit record of a confirmed duplicate-to-canonical OPL link."""
+
+    __tablename__ = "reqman_opl_duplicate_links"
+    __table_args__ = (
+        CheckConstraint("duplicate_opl_id <> canonical_opl_id", name="ck_reqman_opl_duplicate_link_not_self"),
+        UniqueConstraint("project_id", "duplicate_opl_id", name="uq_reqman_opl_duplicate_link_duplicate"),
+        Index("ix_reqman_opl_duplicate_link_canonical", "project_id", "canonical_opl_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False)
+    project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id", ondelete="RESTRICT"), nullable=False)
+    duplicate_opl_id: Mapped[UUID] = mapped_column(ForeignKey("reqman_opls.id", ondelete="RESTRICT"), nullable=False)
+    canonical_opl_id: Mapped[UUID] = mapped_column(ForeignKey("reqman_opls.id", ondelete="RESTRICT"), nullable=False)
+    candidate_id: Mapped[UUID] = mapped_column(ForeignKey("reqman_opl_duplicate_candidates.id", ondelete="RESTRICT"), nullable=False)
+    confirmed_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    rationale: Mapped[str] = mapped_column(Text, nullable=False)
+    duplicate_version_before: Mapped[int] = mapped_column(Integer, nullable=False)
+    duplicate_version_after: Mapped[int] = mapped_column(Integer, nullable=False)
+    canonical_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
 class ReqManRelationshipTypeRegistry(Base):
     """Versioned project-scoped relationship type definitions."""
 
