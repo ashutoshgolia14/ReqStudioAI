@@ -377,6 +377,74 @@ class SqlAlchemyReqManContextReader:
         )
 
 
+    def read_related_requirement_context(
+        self, *, organization_id: UUID,
+        project_id: UUID, subject: str, requirement_ref: str,
+        direction: str, relationship_types: list[str], limit: int,
+    ):
+        from sqlalchemy import or_, select
+        from app.models import ReqManRequirementRelationship
+    
+        if not 1 <= limit <= 1000:
+            raise ReqManContractViolation("Related-requirement limit is outside supported bounds")
+        root = self.read_requirement_context(
+            organization_id=organization_id, project_id=project_id, subject=subject,
+            requirement_ref=requirement_ref, revision_ref=None,
+            revision_selection="current_working", include_opl_references=False,
+        )
+        root_id = root.requirement_id
+        query = select(ReqManRequirementRelationship).where(
+            ReqManRequirementRelationship.organization_id == organization_id,
+            ReqManRequirementRelationship.project_id == project_id,
+            ReqManRequirementRelationship.active.is_(True),
+            or_(
+                ReqManRequirementRelationship.source_requirement_id == root_id,
+                ReqManRequirementRelationship.target_requirement_id == root_id,
+            ),
+        )
+        if relationship_types:
+            if len(relationship_types) > 50 or len(set(relationship_types)) != len(relationship_types):
+                raise ReqManContractViolation("Relationship type selection is invalid")
+            query = query.where(
+                ReqManRequirementRelationship.relationship_type.in_(relationship_types)
+            )
+        edges = self._db.scalars(query.order_by(
+            ReqManRequirementRelationship.created_at,
+            ReqManRequirementRelationship.id,
+        ).limit(limit + 1)).all()
+        if len(edges) > limit:
+            raise ReqManContractViolation(
+                "Related-requirement result exceeds the configured item limit"
+            )
+        neighbors: dict[UUID, list] = {}
+        for edge in edges:
+            neighbor_id = None
+            if direction in {"both", "downstream"} and edge.source_requirement_id == root_id:
+                neighbor_id = edge.target_requirement_id
+            if direction in {"both", "upstream"} and edge.target_requirement_id == root_id:
+                neighbor_id = edge.source_requirement_id
+            if neighbor_id is not None:
+                neighbors.setdefault(neighbor_id, []).append(edge)
+        records = []
+        provenance = []
+        for neighbor_id in sorted(neighbors, key=str):
+            record = self.read_requirement_context(
+                organization_id=organization_id, project_id=project_id, subject=subject,
+                requirement_ref=str(neighbor_id), revision_ref=None,
+                revision_selection="current_working", include_opl_references=True,
+            )
+            records.append(record)
+            provenance.extend({
+                "relationship_id": edge.id,
+                "source_requirement_id": edge.source_requirement_id,
+                "target_requirement_id": edge.target_requirement_id,
+                "relationship_type": edge.relationship_type,
+                "registry_version": edge.registry_version,
+                "source_revision_id": edge.source_revision_id,
+                "target_revision_id": edge.target_revision_id,
+            } for edge in neighbors[neighbor_id])
+        return records, provenance
+
 class ReqManRelatedContextSource:
     """One-hop related requirement and attached OPL context from Req Man."""
 
@@ -554,5 +622,3 @@ def _read_related_requirement_context(
         } for edge in neighbors[neighbor_id])
     return records, provenance
 
-
-SqlAlchemyReqManContextReader.read_related_requirement_context = _read_related_requirement_context
