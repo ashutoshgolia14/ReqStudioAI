@@ -78,6 +78,8 @@ def _handle_service_error(exc: Exception) -> HTTPException:
         return HTTPException(status_code=404, detail="OPL not found")
     if isinstance(exc, OPLVersionConflict):
         return HTTPException(status_code=409, detail=str(exc))
+    if isinstance(exc, OPLDuplicateConflict):
+        return HTTPException(status_code=409, detail=str(exc))
     if isinstance(exc, RelationshipNotFoundError):
         return HTTPException(status_code=404, detail="Requirement relationship not found")
     return HTTPException(status_code=422, detail=str(exc))
