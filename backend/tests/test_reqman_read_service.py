@@ -284,8 +284,8 @@ def test_related_context_rejects_unregistered_or_foreign_scope(reqman_db):
     result = ReqManRelatedContextSource(
         SqlAlchemyReqManContextReader(db)
     )
-    # An unregistered filter simply matches no edges; it never widens retrieval.
-    assert result.retrieve(request, auth).items == ()
+    with pytest.raises(Exception, match="registry is not configured"):
+        result.retrieve(request, auth)
     foreign = auth.model_copy(update={"project_id": uuid4()})
     with pytest.raises(Exception, match="trusted authorization"):
         result.retrieve(request, foreign)
