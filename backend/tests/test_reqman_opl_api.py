@@ -174,3 +174,87 @@ def test_opl_api_tenant_and_policy_validation(opl_client):
     client.current_subject["subject"] = "outsider"
     hidden = client.get(f"{base}/requirements/opls")
     assert hidden.status_code == 404
+
+
+def test_opl_duplicate_api_requires_nomination_then_explicit_confirmation(opl_client):
+    client = opl_client
+    base, requirement = _setup(client)
+
+    def create_opl(title):
+        response = client.post(
+            f"{base}/requirements/opls",
+            json={
+                "origin_requirement_id": requirement["id"],
+                "title": title,
+                "question": "What is the minimum obstacle detection range?",
+                "category": "missing_information",
+                "priority": "high",
+            },
+        )
+        assert response.status_code == 201, response.text
+        return response
+
+    canonical_response = create_opl("Define minimum detection range")
+    duplicate_response = create_opl("Clarify minimum detection range")
+    canonical = canonical_response.json()
+    duplicate = duplicate_response.json()
+
+    nomination = client.post(
+        f"{base}/requirements/opls/{duplicate['id']}/duplicate-candidates",
+        json={
+            "canonical_opl_id": canonical["id"],
+            "rationale": "Both OPLs appear to ask the same question.",
+        },
+        headers={"If-Match": duplicate_response.headers["etag"]},
+    )
+    assert nomination.status_code == 201, nomination.text
+    assert nomination.json()["status"] == "Pending"
+    assert client.get(f"{base}/requirements/opls/{duplicate['id']}").json()["duplicate_of_id"] is None
+
+    candidates = client.get(
+        f"{base}/requirements/opls/{duplicate['id']}/duplicate-candidates"
+    )
+    assert candidates.status_code == 200
+    assert len(candidates.json()) == 1
+
+    confirmed = client.post(
+        f"{base}/requirements/opl-duplicate-candidates/{nomination.json()['id']}/confirm",
+        json={"rationale": "Human review confirms the two questions are equivalent."},
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    assert confirmed.json()["status"] == "Confirmed"
+
+    refreshed = client.get(f"{base}/requirements/opls/{duplicate['id']}")
+    assert refreshed.status_code == 200
+    assert refreshed.json()["duplicate_of_id"] == canonical["id"]
+    links = client.get(f"{base}/requirements/opls/{duplicate['id']}/duplicate-links")
+    assert links.status_code == 200
+    assert len(links.json()) == 1
+    assert links.json()[0]["confirmed_by"] == "owner-1"
+
+
+def test_opl_duplicate_api_requires_etag_and_rejects_self_duplicate(opl_client):
+    client = opl_client
+    base, requirement = _setup(client)
+    created = client.post(
+        f"{base}/requirements/opls",
+        json={
+            "origin_requirement_id": requirement["id"],
+            "title": "Clarify operating range",
+            "question": "What is the operating range?",
+            "category": "missing_information",
+            "priority": "high",
+        },
+    )
+    opl = created.json()
+    missing = client.post(
+        f"{base}/requirements/opls/{opl['id']}/duplicate-candidates",
+        json={"canonical_opl_id": opl["id"], "rationale": "Self link."},
+    )
+    assert missing.status_code == 428
+    self_link = client.post(
+        f"{base}/requirements/opls/{opl['id']}/duplicate-candidates",
+        json={"canonical_opl_id": opl["id"], "rationale": "Self link."},
+        headers={"If-Match": created.headers["etag"]},
+    )
+    assert self_link.status_code == 422
