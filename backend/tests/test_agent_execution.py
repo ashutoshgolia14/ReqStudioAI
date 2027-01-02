@@ -17,7 +17,8 @@ from app.models import (
     OrganizationMembership,
     Project,
     ProjectMembership,
-    ReqManRequirement,
+    ReqManRequirement, ReqManRequirementRelationship, ReqManRelationshipTypeRegistry,
+    ReqManOPL,
 )
 
 
@@ -419,7 +420,7 @@ def test_execution_rejects_unimplemented_context_scopes(tmp_path, execution_db):
     task_file.write_text(task_file.read_text(encoding="utf-8") + """
 execution_policy:
   context:
-    scopes: [requirement, related_requirements]
+    scopes: [requirement, project]
 """, encoding="utf-8")
     manager = ExecutionManager(CatalogueRegistry(root), DAGOrchestrator(max_parallel_nodes=2))
     run = manager.create_run(
@@ -434,8 +435,85 @@ execution_policy:
     db.refresh(run)
 
     assert run.status == "failed"
-    assert "only the 'requirement' context scope" in run.error_message
+    assert "Supported Task context scopes" in run.error_message
     assert invoker.invoked == []
     rows = db.scalars(select(AgentExecutionNodeRun).where(
         AgentExecutionNodeRun.run_id == run.id)).all()
     assert {row.status for row in rows} == {"skipped"}
+
+
+def test_execution_can_snapshot_configured_related_requirements_and_opls(tmp_path, execution_db):
+    db, org, project = execution_db
+    root = tmp_path / "catalogue"
+    _catalogue(root)
+    task_file = root / "tasks" / "quality" / "task.yaml"
+    task_file.write_text(task_file.read_text(encoding="utf-8") + """
+execution_policy:
+  context:
+    policy_id: reqstudio.context.requirement
+    version: 1.0.0
+    scopes: [requirement, related_requirements]
+    max_items: 20
+    max_payload_bytes: 100000
+""", encoding="utf-8")
+    manager = ExecutionManager(CatalogueRegistry(root), DAGOrchestrator(max_parallel_nodes=2))
+    root_req = _seed_requirement(
+        db, org, project, "REQ-ROOT", "The system shall detect obstacles."
+    )
+    related_req = _seed_requirement(
+        db, org, project, "REQ-CHILD", "The software shall classify obstacles."
+    )
+    db.add(ReqManRelationshipTypeRegistry(
+        organization_id=org.id, project_id=project.id,
+        registry_id="reqman.relationships", registry_version="1.0",
+        definitions=[{"key": "derives_from", "label": "Derives from", "direction": "directed"}],
+        updated_by="owner",
+    ))
+    db.add(ReqManRequirementRelationship(
+        organization_id=org.id, project_id=project.id,
+        source_requirement_id=related_req.id, target_requirement_id=root_req.id,
+        relationship_type="derives_from", registry_version="1.0",
+        rationale="SW decomposition.", created_by="owner", active=True,
+    ))
+    db.add(ReqManOPL(
+        organization_id=org.id, project_id=project.id,
+        origin_requirement_id=related_req.id,
+        title="Clarify classification threshold",
+        question="What threshold shall be applied?",
+        category="clarification", priority="medium", state="Open",
+        created_by="owner", updated_by="owner",
+    ))
+    db.commit()
+    run = manager.create_run(
+        db, organization_id=org.id, project_id=project.id, requested_by_subject="owner",
+        service_pack_id="reqstudio.service_pack.automotive", service_pack_version="1.0.0",
+        task_id="reqstudio.task.quality", task_version="1.0.0",
+        input_data={"requirement_id": "REQ-ROOT"},
+    )
+
+    class ContextAwareInvoker(FakeAgentInvoker):
+        def __init__(self):
+            super().__init__()
+            self.snapshots = []
+
+        def invoke(self, agent, node_input, context):
+            self.snapshots.append(context.context_snapshot)
+            return {"agent_id": agent.id}
+
+    invoker = ContextAwareInvoker()
+    manager.execute_run(db, run.id, invoker)
+    db.refresh(run)
+
+    assert run.status == "completed"
+    assert len(invoker.snapshots) == 2
+    first, second = invoker.snapshots
+    assert first.snapshot_id == second.snapshot_id
+    payload = first.payload
+    related_items = payload["scopes"]["related_requirements"]
+    assert len(related_items) == 1
+    assert related_items[0]["content"]["requirement"]["id"] == str(related_req.id)
+    assert related_items[0]["content"]["related_opl_references"][0]["question"] == (
+        "What threshold shall be applied?"
+    )
+    assert any(item.get("relationship_type") == "derives_from" for item in first.provenance)
+    assert first.granted_scopes == ("requirement", "related_requirements")
