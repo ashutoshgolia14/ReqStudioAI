@@ -9,10 +9,11 @@ from app.db import Base
 from app.models import (
     Organization, OrganizationMembership, Project, ProjectMembership,
     ReqManRequirement, ReqManRequirementIdentifier, ReqManRequirementRevision,
+    ReqManOPL, ReqManRequirementRelationship, ReqManRelationshipTypeRegistry,
 )
 from app.agents.context.reqman import (
     RequirementAccessDenied, RequirementNotFound, RequirementRevisionNotFound,
-    SqlAlchemyReqManContextReader,
+    SqlAlchemyReqManContextReader, ReqManContextSource, ReqManRelatedContextSource,
 )
 
 
@@ -184,3 +185,107 @@ def test_reader_resolves_temporary_alias_after_permanent_promotion(reqman_db):
     record = _read(db, org, project, "TMP-REQ-001")
     assert record.requirement_id == requirement.id
     assert record.primary_identifier == "SYS-REQ-0042"
+
+
+def test_requirement_context_includes_originating_opls(reqman_db):
+    db, org, project, requirement, _ = reqman_db
+    opl = ReqManOPL(
+        organization_id=org.id, project_id=project.id,
+        origin_requirement_id=requirement.id, title="Define operating range",
+        question="What is the supported operating range?",
+        category="clarification", priority="high", state="Open",
+        created_by="engineer", updated_by="engineer",
+    )
+    db.add(opl)
+    db.commit()
+
+    record = _read(db, org, project)
+    assert len(record.related_opl_references) == 1
+    assert record.related_opl_references[0]["opl_id"] == str(opl.id)
+    assert record.related_opl_references[0]["question"] == "What is the supported operating range?"
+
+
+def test_related_context_returns_only_authorized_one_hop_requirements_and_opls(reqman_db):
+    db, org, project, root, _ = reqman_db
+    related = ReqManRequirement(
+        organization_id=org.id, project_id=project.id,
+        primary_identifier="REQ-002", requirement_type="functional",
+        source_type="derived", engineering_level="SW", lifecycle_state="Draft",
+        terminal=True, derived=True, text="The software shall classify obstacles.",
+        rationale="Derived from SYS requirement.", created_by="engineer",
+        updated_by="engineer",
+    )
+    unrelated = ReqManRequirement(
+        organization_id=org.id, project_id=project.id,
+        primary_identifier="REQ-003", requirement_type="functional",
+        source_type="customer", engineering_level="SYS", lifecycle_state="Draft",
+        terminal=True, derived=False, text="Unrelated project requirement.",
+        created_by="engineer", updated_by="engineer",
+    )
+    db.add_all([related, unrelated])
+    db.flush()
+    registry = ReqManRelationshipTypeRegistry(
+        organization_id=org.id, project_id=project.id,
+        registry_id="reqman.relationships", registry_version="1.0",
+        definitions=[{"key": "derives_from", "label": "Derives from", "direction": "directed"}],
+        updated_by="engineer",
+    )
+    edge = ReqManRequirementRelationship(
+        organization_id=org.id, project_id=project.id,
+        source_requirement_id=related.id, target_requirement_id=root.id,
+        relationship_type="derives_from", registry_version="1.0",
+        rationale="SW elaborates SYS.", created_by="engineer", active=True,
+    )
+    opl = ReqManOPL(
+        organization_id=org.id, project_id=project.id,
+        origin_requirement_id=related.id, title="Clarify classifier threshold",
+        question="What threshold is used?", category="clarification",
+        priority="medium", state="Open", created_by="engineer", updated_by="engineer",
+    )
+    db.add_all([registry, edge, opl])
+    db.commit()
+
+    auth = ExecutionAuthorization(
+        run_id=uuid4(), organization_id=org.id, project_id=project.id,
+        subject="engineer",
+        allowed_scopes=frozenset({"related_requirements"}),
+        allowed_source_ids=frozenset({"reqman_related"}),
+    )
+    request = ContextSourceRequest(
+        run_id=auth.run_id, organization_id=org.id, project_id=project.id,
+        requirement_id=str(root.id), scope="related_requirements", limit=10,
+    )
+    result = ReqManRelatedContextSource(
+        SqlAlchemyReqManContextReader(db)
+    ).retrieve(request, auth)
+
+    assert len(result.items) == 1
+    item = result.items[0]
+    assert item.artifact_id == str(related.id)
+    assert item.content["requirement"]["text"] == "The software shall classify obstacles."
+    assert item.content["related_opl_references"][0]["opl_id"] == str(opl.id)
+    assert result.provenance[0]["relationship_id"] == str(edge.id)
+    assert result.provenance[0]["relationship_type"] == "derives_from"
+
+
+def test_related_context_rejects_unregistered_or_foreign_scope(reqman_db):
+    db, org, project, root, _ = reqman_db
+    auth = ExecutionAuthorization(
+        run_id=uuid4(), organization_id=org.id, project_id=project.id,
+        subject="engineer",
+        allowed_scopes=frozenset({"related_requirements"}),
+        allowed_source_ids=frozenset({"reqman_related"}),
+    )
+    request = ContextSourceRequest(
+        run_id=auth.run_id, organization_id=org.id, project_id=project.id,
+        requirement_id=str(root.id), scope="related_requirements", limit=10,
+        query={"relationship_types": ["unknown_type"]},
+    )
+    result = ReqManRelatedContextSource(
+        SqlAlchemyReqManContextReader(db)
+    )
+    # An unregistered filter simply matches no edges; it never widens retrieval.
+    assert result.retrieve(request, auth).items == ()
+    foreign = auth.model_copy(update={"project_id": uuid4()})
+    with pytest.raises(Exception, match="trusted authorization"):
+        result.retrieve(request, foreign)
