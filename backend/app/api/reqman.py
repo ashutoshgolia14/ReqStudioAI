@@ -16,6 +16,8 @@ from app.reqman.schemas import (
     RequirementReviewerAssignment, RequirementReviewDecisionCreate, RequirementObsoleteCommand,
     RequirementLifecycleEventOut, RequirementReviewDecisionOut,
     OPLPolicyUpsert, OPLPolicyOut, OPLCreate, OPLUpdate, OPLTransitionCommand,
+    OPLDuplicateNominationCreate, OPLDuplicateDecisionCreate,
+    OPLDuplicateCandidateOut, OPLDuplicateLinkOut,
     OPLOut, OPLEventOut, RelationshipRegistryUpsert, RelationshipCreate,
     RelationshipOut, RelationshipDeactivation, TraceabilityTraversalOut,
     TraceabilityTraversalRequest, TraceabilityMatrixRequest, TraceabilityMatrixOut,
@@ -30,6 +32,8 @@ from app.reqman.service import (
     obsolete_requirement, list_lifecycle_events, list_review_decisions,
     OPLNotFoundError, OPLVersionConflict, get_opl_policy, set_opl_policy,
     create_opl, get_opl, list_opls, update_opl, transition_opl, list_opl_events,
+    nominate_opl_duplicate, decide_opl_duplicate,
+    list_opl_duplicate_candidates, list_opl_duplicate_links, OPLDuplicateConflict,
     get_relationship_registry, set_relationship_registry,
     create_requirement_relationship, list_requirement_relationships,
     deactivate_requirement_relationship, RelationshipNotFoundError,
@@ -282,6 +286,85 @@ def transition_opl_endpoint(
         raise _handle_service_error(exc) from exc
     response.headers["ETag"] = f'"{row.version}"'
     return row
+
+
+@router.post("/opls/{opl_id}/duplicate-candidates",
+             response_model=OPLDuplicateCandidateOut, status_code=status.HTTP_201_CREATED)
+def nominate_opl_duplicate_endpoint(
+    organization_id: UUID, project_id: UUID, opl_id: UUID,
+    payload: OPLDuplicateNominationCreate, user: CurrentUser,
+    if_match: str | None = Header(default=None, alias="If-Match"),
+    db: Session = Depends(get_db),
+):
+    role = require_project_role(db, user, organization_id, project_id)
+    expected = _expected_version(if_match)
+    try:
+        return nominate_opl_duplicate(
+            db, organization_id=organization_id, project_id=project_id,
+            candidate_opl_id=opl_id, canonical_opl_id=payload.canonical_opl_id,
+            actor=user.subject, actor_role=role, expected_candidate_version=expected,
+            rationale=payload.rationale,
+        )
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Duplicate nomination already exists") from exc
+    except Exception as exc:
+        raise _handle_service_error(exc) from exc
+
+
+@router.get("/opls/{opl_id}/duplicate-candidates",
+            response_model=list[OPLDuplicateCandidateOut])
+def list_opl_duplicate_candidates_endpoint(
+    organization_id: UUID, project_id: UUID, opl_id: UUID,
+    user: CurrentUser, db: Session = Depends(get_db),
+):
+    require_project_role(db, user, organization_id, project_id)
+    try:
+        return list_opl_duplicate_candidates(
+            db, organization_id=organization_id, project_id=project_id, opl_id=opl_id
+        )
+    except Exception as exc:
+        raise _handle_service_error(exc) from exc
+
+
+@router.post("/opl-duplicate-candidates/{candidate_id}/{decision}",
+             response_model=OPLDuplicateCandidateOut)
+def decide_opl_duplicate_endpoint(
+    organization_id: UUID, project_id: UUID, candidate_id: UUID, decision: str,
+    payload: OPLDuplicateDecisionCreate, user: CurrentUser,
+    db: Session = Depends(get_db),
+):
+    role = require_project_role(
+        db, user, organization_id, project_id,
+        {"reviewer", "project_manager", "project_owner"},
+    )
+    if decision not in {"confirm", "reject"}:
+        raise HTTPException(status_code=404, detail="Duplicate decision not found")
+    try:
+        return decide_opl_duplicate(
+            db, organization_id=organization_id, project_id=project_id,
+            candidate_id=candidate_id, actor=user.subject, actor_role=role,
+            decision=decision, rationale=payload.rationale,
+        )
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="OPL duplicate link conflicts with an existing link") from exc
+    except Exception as exc:
+        raise _handle_service_error(exc) from exc
+
+
+@router.get("/opls/{opl_id}/duplicate-links", response_model=list[OPLDuplicateLinkOut])
+def list_opl_duplicate_links_endpoint(
+    organization_id: UUID, project_id: UUID, opl_id: UUID,
+    user: CurrentUser, db: Session = Depends(get_db),
+):
+    require_project_role(db, user, organization_id, project_id)
+    try:
+        return list_opl_duplicate_links(
+            db, organization_id=organization_id, project_id=project_id, opl_id=opl_id
+        )
+    except Exception as exc:
+        raise _handle_service_error(exc) from exc
 
 
 @router.get("/opls/{opl_id}/events", response_model=list[OPLEventOut])
