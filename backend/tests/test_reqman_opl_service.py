@@ -283,7 +283,7 @@ def test_opl_duplicate_rejection_and_stale_nominations_are_fail_closed(opl_db):
     _policy(db, org, project)
     requirement = _requirement(db, org, project)
     canonical = _create_opl(db, org, project, requirement, "Define range")
-    duplicate = _create_opl(db, org, project, "Clarify range")
+    duplicate = _create_opl(db, org, project, requirement, "Clarify range")
     nomination = nominate_opl_duplicate(
         db, organization_id=org.id, project_id=project.id,
         candidate_opl_id=duplicate.id, canonical_opl_id=canonical.id,
@@ -304,12 +304,14 @@ def test_opl_duplicate_rejection_and_stale_nominations_are_fail_closed(opl_db):
         )
     assert duplicate.duplicate_of_id is None
 
+    second_canonical = _create_opl(db, org, project, requirement, "Define response time")
+    second_duplicate = _create_opl(db, org, project, requirement, "Clarify response time")
     fresh = nominate_opl_duplicate(
         db, organization_id=org.id, project_id=project.id,
-        candidate_opl_id=duplicate.id, canonical_opl_id=canonical.id,
+        candidate_opl_id=second_duplicate.id, canonical_opl_id=second_canonical.id,
         actor="engineer", actor_role="engineer",
-        expected_candidate_version=duplicate.version,
-        rationale="Potential duplicate after canonical update.",
+        expected_candidate_version=second_duplicate.version,
+        rationale="Potential duplicate.",
     )
     rejected = decide_opl_duplicate(
         db, organization_id=org.id, project_id=project.id,
@@ -317,4 +319,4 @@ def test_opl_duplicate_rejection_and_stale_nominations_are_fail_closed(opl_db):
         decision="reject", rationale="The two questions have different scope.",
     )
     assert rejected.status == "Rejected"
-    assert duplicate.duplicate_of_id is None
+    assert second_duplicate.duplicate_of_id is None
