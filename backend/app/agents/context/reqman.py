@@ -107,6 +107,7 @@ class ReqManContextSource:
 
     source_id = "reqman"
     contract_version = "1.0"
+    supported_scopes = frozenset({"requirement"})
 
     def __init__(
         self,
@@ -475,6 +476,7 @@ class ReqManRelatedContextSource:
 
     source_id = "reqman_related"
     contract_version = "1.0"
+    supported_scopes = frozenset({"related_requirements"})
 
     def __init__(self, reader: SqlAlchemyReqManContextReader):
         self._reader = reader
