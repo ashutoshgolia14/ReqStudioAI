@@ -375,3 +375,184 @@ class SqlAlchemyReqManContextReader:
                 "version": opl.version,
             } for opl in opl_rows),
         )
+
+
+class ReqManRelatedContextSource:
+    """One-hop related requirement and attached OPL context from Req Man."""
+
+    source_id = "reqman_related"
+    contract_version = "1.0"
+
+    def __init__(self, reader: SqlAlchemyReqManContextReader):
+        self._reader = reader
+
+    def retrieve(
+        self, request: ContextSourceRequest,
+        authorization: ExecutionAuthorization,
+    ) -> ContextSourceResult:
+        if request.scope != "related_requirements":
+            raise ReqManContractViolation(
+                "Related Req Man provider supports related_requirements scope only"
+            )
+        if (request.organization_id, request.project_id) != (
+            authorization.organization_id, authorization.project_id
+        ):
+            raise ReqManContractViolation(
+                "context request scope differs from trusted authorization"
+            )
+        if request.target_ref is not None:
+            raise ReqManContractViolation(
+                "Related-requirement context does not accept an arbitrary target reference"
+            )
+        if request.query.get("direction", "both") not in {"upstream", "downstream", "both"}:
+            raise ReqManContractViolation("Unsupported related-requirement direction")
+        try:
+            records, relationships = self._reader.read_related_requirement_context(
+                organization_id=authorization.organization_id,
+                project_id=authorization.project_id,
+                subject=authorization.subject,
+                requirement_ref=request.requirement_id,
+                direction=request.query.get("direction", "both"),
+                relationship_types=request.query.get("relationship_types", []),
+                limit=request.limit,
+            )
+        except ReqManContextError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - provider details are not model-visible
+            raise ReqManUnavailable("Req Man related-requirement service is unavailable") from exc
+
+        items = []
+        for record in records:
+            if (record.organization_id, record.project_id) != (
+                authorization.organization_id, authorization.project_id
+            ):
+                raise ReqManContractViolation(
+                    "Req Man returned a related requirement outside the authorized project"
+                )
+            content = {
+                "requirement": {
+                    "id": str(record.requirement_id),
+                    "identifier": record.primary_identifier,
+                    "type": record.requirement_type,
+                    "source_type": record.source_type,
+                    "engineering_level": record.engineering_level,
+                    "text": record.text,
+                    "derived": record.derived,
+                    "terminal": record.terminal,
+                    "injection_level": record.injection_level,
+                    "lifecycle_state": record.lifecycle_state,
+                    "rationale": record.rationale,
+                    "verification": {
+                        "criteria": record.verification_criteria,
+                        "method": record.verification_method,
+                        "status": record.verification_status,
+                    },
+                    "quality_review_status": record.quality_review_status,
+                    "extension_attributes": record.extension_attributes,
+                },
+                "revision": {
+                    "id": str(record.revision_id) if record.revision_id else None,
+                    "number": record.revision_number,
+                    "state": record.revision_state,
+                    "content_etag": record.content_etag,
+                    "selection": "current_working",
+                },
+                "related_opl_references": list(record.related_opl_references),
+            }
+            canonical_json(content)
+            items.append(ContextItem(
+                source_id=self.source_id,
+                artifact_id=str(record.requirement_id),
+                artifact_type="reqman.related_requirement",
+                revision=str(record.revision_id) if record.revision_id else None,
+                content=content,
+            ))
+        provenance = tuple({
+            "relationship_id": str(edge["relationship_id"]),
+            "source_requirement_id": str(edge["source_requirement_id"]),
+            "target_requirement_id": str(edge["target_requirement_id"]),
+            "relationship_type": edge["relationship_type"],
+            "registry_version": edge["registry_version"],
+            "source_revision_id": (
+                str(edge["source_revision_id"]) if edge["source_revision_id"] else None
+            ),
+            "target_revision_id": (
+                str(edge["target_revision_id"]) if edge["target_revision_id"] else None
+            ),
+        } for edge in relationships)
+        return ContextSourceResult(
+            items=tuple(items), source_version=self.contract_version,
+            provenance=provenance,
+        )
+
+
+def _read_related_requirement_context(
+    self: SqlAlchemyReqManContextReader, *, organization_id: UUID,
+    project_id: UUID, subject: str, requirement_ref: str,
+    direction: str, relationship_types: list[str], limit: int,
+):
+    from sqlalchemy import or_, select
+    from app.models import ReqManRequirementRelationship
+
+    if not 1 <= limit <= 1000:
+        raise ReqManContractViolation("Related-requirement limit is outside supported bounds")
+    root = self.read_requirement_context(
+        organization_id=organization_id, project_id=project_id, subject=subject,
+        requirement_ref=requirement_ref, revision_ref=None,
+        revision_selection="current_working", include_opl_references=False,
+    )
+    root_id = root.requirement_id
+    query = select(ReqManRequirementRelationship).where(
+        ReqManRequirementRelationship.organization_id == organization_id,
+        ReqManRequirementRelationship.project_id == project_id,
+        ReqManRequirementRelationship.active.is_(True),
+        or_(
+            ReqManRequirementRelationship.source_requirement_id == root_id,
+            ReqManRequirementRelationship.target_requirement_id == root_id,
+        ),
+    )
+    if relationship_types:
+        if len(relationship_types) > 50 or len(set(relationship_types)) != len(relationship_types):
+            raise ReqManContractViolation("Relationship type selection is invalid")
+        query = query.where(
+            ReqManRequirementRelationship.relationship_type.in_(relationship_types)
+        )
+    edges = self._db.scalars(query.order_by(
+        ReqManRequirementRelationship.created_at,
+        ReqManRequirementRelationship.id,
+    ).limit(limit + 1)).all()
+    if len(edges) > limit:
+        raise ReqManContractViolation(
+            "Related-requirement result exceeds the configured item limit"
+        )
+    neighbors: dict[UUID, list] = {}
+    for edge in edges:
+        neighbor_id = None
+        if direction in {"both", "downstream"} and edge.source_requirement_id == root_id:
+            neighbor_id = edge.target_requirement_id
+        if direction in {"both", "upstream"} and edge.target_requirement_id == root_id:
+            neighbor_id = edge.source_requirement_id
+        if neighbor_id is not None:
+            neighbors.setdefault(neighbor_id, []).append(edge)
+    records = []
+    provenance = []
+    for neighbor_id in sorted(neighbors, key=str):
+        record = self.read_requirement_context(
+            organization_id=organization_id, project_id=project_id, subject=subject,
+            requirement_ref=str(neighbor_id), revision_ref=None,
+            revision_selection="current_working", include_opl_references=True,
+        )
+        records.append(record)
+        provenance.extend({
+            "relationship_id": edge.id,
+            "source_requirement_id": edge.source_requirement_id,
+            "target_requirement_id": edge.target_requirement_id,
+            "relationship_type": edge.relationship_type,
+            "registry_version": edge.registry_version,
+            "source_revision_id": edge.source_revision_id,
+            "target_revision_id": edge.target_revision_id,
+        } for edge in neighbors[neighbor_id])
+    return records, provenance
+
+
+SqlAlchemyReqManContextReader.read_related_requirement_context = _read_related_requirement_context
