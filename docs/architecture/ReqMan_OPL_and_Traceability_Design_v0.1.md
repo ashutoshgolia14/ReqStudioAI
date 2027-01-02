@@ -195,7 +195,7 @@ Relationships and traceability:
 - Enforced same-project endpoint/revision ownership, self-link rejection, duplicate active edge rejection, canonical ordering for symmetric edges, and soft deactivation with actor/reason.
 - Added service and API integration tests for directed/symmetric relationships, duplicate rejection, missing registry, cross-project endpoints, and deactivation.
 - The initial registry is project-scoped JSON persisted in PostgreSQL; YAML is the version-controlled default source, not an automatic project bootstrap.
-- OPL duplicate linking and Context Manager integration remain future increments.
+- OPL duplicate linking remains a future increment.
 
 ### Increment 3I-B — initial API implementation
 
@@ -220,6 +220,19 @@ Relationships and traceability:
 - Analysis is read-only. It does not infer semantic direction beyond the registered edge source/target direction, modify requirements, or create relationships.
 - Relationship type selection is explicit or defaults to all types in the current project registry. Per-type lifecycle/coverage policy configuration and project-configured orphan rules remain future work.
 - Results are bounded in-memory graph queries over PostgreSQL; no graph database or pagination cursor is introduced in this increment.
+
+### Increment 3I-E — Req Man context integration
+
+- Extended the authoritative requirement context read service to include up to 100 OPL references originating from the selected requirement.
+- Added a dedicated related-requirement Context Source for one-hop retrieval over active project-scoped relationship edges.
+- Related context uses the project's registered relationship types and supports upstream, downstream or bidirectional selection.
+- Every related requirement is resolved through the same project/organization membership checks as a direct requirement read.
+- Related requirement context includes its originating OPL references.
+- Snapshot provenance records relationship UUID, source/target requirement UUIDs, relationship type, registry version, and optional exact revision endpoints.
+- Execution Task configuration may enable `requirement` and `related_requirements` scopes; all Agents for a requirement work item receive the same immutable snapshot.
+- Unknown relationship types, missing project registry, unauthorized project scope and excessive related-item count fail closed.
+- Project context remains unsupported. Related retrieval is one hop only; it does not perform transitive traversal or semantic similarity matching.
+- OPL references are currently capped at 100 per requirement; configurable OPL-specific retrieval limits and Agent-triggered context expansion tools remain future work.
 
 ## 11. Explicit exclusions
 
