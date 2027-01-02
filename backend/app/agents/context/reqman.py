@@ -244,7 +244,7 @@ class SqlAlchemyReqManContextReader:
     ) -> ReqManRecord:
         from sqlalchemy import or_, select
         from app.models import (
-            OrganizationMembership, Project, ProjectMembership,
+            OrganizationMembership, Project, ProjectMembership, ReqManOPL,
             ReqManRequirement, ReqManRequirementIdentifier, ReqManRequirementRevision,
         )
 
@@ -331,6 +331,14 @@ class SqlAlchemyReqManContextReader:
         else:
             raise ReqManContractViolation("Unsupported requirement revision selection")
 
+        opl_rows = []
+        if include_opl_references:
+            opl_rows = self._db.scalars(select(ReqManOPL).where(
+                ReqManOPL.organization_id == organization_id,
+                ReqManOPL.project_id == project_id,
+                ReqManOPL.origin_requirement_id == requirement.id,
+            ).order_by(ReqManOPL.created_at, ReqManOPL.id).limit(100)).all()
+
         return ReqManRecord(
             requirement_id=requirement.id,
             primary_identifier=requirement.primary_identifier,
@@ -356,5 +364,14 @@ class SqlAlchemyReqManContextReader:
             revision_state=revision.revision_state if revision else None,
             content_etag=f'"{requirement.version}"' if revision is None else str(revision.id),
             updated_at=requirement.updated_at,
-            related_opl_references=(),
+            related_opl_references=tuple({
+                "opl_id": str(opl.id), "title": opl.title, "question": opl.question,
+                "category": opl.category, "priority": opl.priority, "state": opl.state,
+                "responsible_subject": opl.responsible_subject,
+                "due_at": opl.due_at.isoformat() if opl.due_at else None,
+                "resolution": opl.resolution,
+                "resolving_requirement_id": str(opl.resolving_requirement_id)
+                if opl.resolving_requirement_id else None,
+                "version": opl.version,
+            } for opl in opl_rows),
         )
