@@ -15,6 +15,7 @@ from app.agents.context.reqman import (
     RequirementAccessDenied, RequirementNotFound, RequirementRevisionNotFound,
     SqlAlchemyReqManContextReader, ReqManContextSource, ReqManRelatedContextSource,
 )
+from app.agents.context.models import ExecutionAuthorization, ContextSourceRequest
 
 
 @pytest.fixture
