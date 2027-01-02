@@ -195,7 +195,7 @@ Relationships and traceability:
 - Enforced same-project endpoint/revision ownership, self-link rejection, duplicate active edge rejection, canonical ordering for symmetric edges, and soft deactivation with actor/reason.
 - Added service and API integration tests for directed/symmetric relationships, duplicate rejection, missing registry, cross-project endpoints, and deactivation.
 - The initial registry is project-scoped JSON persisted in PostgreSQL; YAML is the version-controlled default source, not an automatic project bootstrap.
-- OPL duplicate linking remains a future increment.
+- OPL duplicate linking is implemented in Increment 3I-F.
 
 ### Increment 3I-B — initial API implementation
 
@@ -220,6 +220,21 @@ Relationships and traceability:
 - Analysis is read-only. It does not infer semantic direction beyond the registered edge source/target direction, modify requirements, or create relationships.
 - Relationship type selection is explicit or defaults to all types in the current project registry. Per-type lifecycle/coverage policy configuration and project-configured orphan rules remain future work.
 - Results are bounded in-memory graph queries over PostgreSQL; no graph database or pagination cursor is introduced in this increment.
+
+### Increment 3I-F — OPL duplicate nomination and confirmation
+
+- Added a project-scoped duplicate-candidate record with Pending, Confirmed and Rejected decisions.
+- A nomination records the candidate OPL, proposed canonical OPL, rationale, nominating subject and both OPL versions at nomination time.
+- Nomination is a proposal only; it does not change either OPL's canonical link.
+- Confirmation/rejection is restricted to reviewer, project manager or project owner roles. Agents do not receive autonomous duplicate-confirmation authority.
+- Confirmation requires both OPLs to remain unresolved (Open or Deferred), unchanged since nomination, and not already linked as duplicates.
+- Confirmation sets the candidate OPL's `duplicate_of_id` to the canonical OPL, increments its version and writes an immutable duplicate-link audit record.
+- Duplicate links are one-to-one on the duplicate side, project-scoped, non-self-referential and non-destructive. The original OPL remains stored.
+- Rejection records the decision and rationale without changing OPL content or lifecycle state.
+- Nomination and decision commands append OPL events; duplicate-link records retain actor, rationale and before/after version evidence.
+- APIs expose nomination, candidate history, explicit confirm/reject and confirmed-link history.
+- Stale OPL content after nomination causes a conflict and requires a fresh nomination. Repeated pending nominations and repeated decisions are rejected.
+- No semantic similarity engine, automatic duplicate nomination, automatic confirmation, canonical chain merging or cross-project duplicate linking is implemented.
 
 ### Increment 3I-E — Req Man context integration
 
