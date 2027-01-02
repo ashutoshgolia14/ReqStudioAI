@@ -83,6 +83,9 @@ class ContextManager:
         for source_id, source in sorted(self._sources.items()):
             if source_id not in authorization.allowed_source_ids:
                 continue
+            supported_scopes = getattr(source, "supported_scopes", None)
+            if supported_scopes is not None and request.scope not in supported_scopes:
+                continue
             result = source.retrieve(request, authorization)
             if len(items) + len(result.items) > policy.max_items:
                 raise ContextLimitExceeded("context item limit exceeded")
