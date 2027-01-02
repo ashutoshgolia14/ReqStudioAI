@@ -1,7 +1,7 @@
 """Tenant- and project-scoped Req Man requirement APIs."""
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -411,7 +411,7 @@ def deactivate_requirement_relationship_endpoint(
 def traceability_traversal_endpoint(
     organization_id: UUID, project_id: UUID, requirement_id: UUID,
     user: CurrentUser, direction: str = "both",
-    relationship_types: list[str] | None = None,
+    relationship_types: list[str] | None = Query(default=None),
     max_depth: int = 3, max_nodes: int = 200,
     db: Session = Depends(get_db),
 ):
@@ -463,7 +463,7 @@ def traceability_orphans_endpoint(
 def requirement_impact_endpoint(
     organization_id: UUID, project_id: UUID, requirement_id: UUID,
     user: CurrentUser, max_depth: int = 5, max_nodes: int = 200,
-    relationship_types: list[str] | None = None,
+    relationship_types: list[str] | None = Query(default=None),
     db: Session = Depends(get_db),
 ):
     require_project_role(db, user, organization_id, project_id)
