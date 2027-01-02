@@ -16,7 +16,8 @@ from app.reqman.service import (
     list_opls,
     set_opl_policy,
     transition_opl,
-    update_opl,
+    update_opl, nominate_opl_duplicate, decide_opl_duplicate,
+    list_opl_duplicate_candidates, list_opl_duplicate_links, OPLDuplicateConflict,
 )
 
 
@@ -227,3 +228,93 @@ def test_opl_transition_enforces_role_reason_and_stale_version(opl_db):
             actor="engineer", actor_role="engineer", expected_version=1,
             command="reopen", rationale="Stale reopen",
         )
+
+
+def test_opl_duplicate_nomination_requires_human_confirmation_and_is_audited(opl_db):
+    db, org, project = opl_db
+    _policy(db, org, project)
+    requirement = _requirement(db, org, project)
+    canonical = _create_opl(db, org, project, requirement, "Define detection range")
+    duplicate = _create_opl(db, org, project, requirement, "Clarify detection range")
+
+    nomination = nominate_opl_duplicate(
+        db, organization_id=org.id, project_id=project.id,
+        candidate_opl_id=duplicate.id, canonical_opl_id=canonical.id,
+        actor="engineer", actor_role="engineer",
+        expected_candidate_version=duplicate.version,
+        rationale="Both questions ask for the same minimum detection range.",
+    )
+    assert nomination.status == "Pending"
+    assert duplicate.duplicate_of_id is None
+    assert [event.command for event in list_opl_events(
+        db, organization_id=org.id, project_id=project.id, opl_id=duplicate.id
+    )] == ["create", "duplicate_nominated"]
+
+    confirmed = decide_opl_duplicate(
+        db, organization_id=org.id, project_id=project.id,
+        candidate_id=nomination.id, actor="reviewer",
+        actor_role="reviewer", decision="confirm",
+        rationale="Reviewed both OPLs; they represent the same unresolved question.",
+    )
+    db.refresh(duplicate)
+    assert confirmed.status == "Confirmed"
+    assert duplicate.duplicate_of_id == canonical.id
+    assert duplicate.version == 2
+    links = list_opl_duplicate_links(
+        db, organization_id=org.id, project_id=project.id, opl_id=duplicate.id
+    )
+    assert len(links) == 1
+    assert links[0].canonical_opl_id == canonical.id
+    assert links[0].duplicate_version_before == 1
+    assert links[0].duplicate_version_after == 2
+    assert [event.command for event in list_opl_events(
+        db, organization_id=org.id, project_id=project.id, opl_id=duplicate.id
+    )] == ["create", "duplicate_nominated", "duplicate_confirmed"]
+    with pytest.raises(OPLDuplicateConflict, match="already been decided"):
+        decide_opl_duplicate(
+            db, organization_id=org.id, project_id=project.id,
+            candidate_id=nomination.id, actor="reviewer",
+            actor_role="reviewer", decision="confirm", rationale="Second decision.",
+        )
+
+
+def test_opl_duplicate_rejection_and_stale_nominations_are_fail_closed(opl_db):
+    db, org, project = opl_db
+    _policy(db, org, project)
+    requirement = _requirement(db, org, project)
+    canonical = _create_opl(db, org, project, requirement, "Define range")
+    duplicate = _create_opl(db, org, project, "Clarify range")
+    nomination = nominate_opl_duplicate(
+        db, organization_id=org.id, project_id=project.id,
+        candidate_opl_id=duplicate.id, canonical_opl_id=canonical.id,
+        actor="engineer", actor_role="engineer",
+        expected_candidate_version=duplicate.version,
+        rationale="Potential duplicate.",
+    )
+    update_opl(
+        db, organization_id=org.id, project_id=project.id,
+        opl_id=canonical.id, actor="engineer", actor_role="engineer",
+        expected_version=canonical.version, values={"priority": "critical"},
+    )
+    with pytest.raises(OPLDuplicateConflict, match="changed after nomination"):
+        decide_opl_duplicate(
+            db, organization_id=org.id, project_id=project.id,
+            candidate_id=nomination.id, actor="reviewer",
+            actor_role="reviewer", decision="confirm", rationale="Confirm duplicate.",
+        )
+    assert duplicate.duplicate_of_id is None
+
+    fresh = nominate_opl_duplicate(
+        db, organization_id=org.id, project_id=project.id,
+        candidate_opl_id=duplicate.id, canonical_opl_id=canonical.id,
+        actor="engineer", actor_role="engineer",
+        expected_candidate_version=duplicate.version,
+        rationale="Potential duplicate after canonical update.",
+    )
+    rejected = decide_opl_duplicate(
+        db, organization_id=org.id, project_id=project.id,
+        candidate_id=fresh.id, actor="reviewer", actor_role="reviewer",
+        decision="reject", rationale="The two questions have different scope.",
+    )
+    assert rejected.status == "Rejected"
+    assert duplicate.duplicate_of_id is None
