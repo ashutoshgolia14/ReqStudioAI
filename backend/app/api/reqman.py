@@ -410,16 +410,18 @@ def deactivate_requirement_relationship_endpoint(
 @router.get("/{requirement_id}/traceability", response_model=TraceabilityTraversalOut)
 def traceability_traversal_endpoint(
     organization_id: UUID, project_id: UUID, requirement_id: UUID,
-    user: CurrentUser, request: TraceabilityTraversalRequest = Depends(),
+    user: CurrentUser, direction: str = "both",
+    relationship_types: list[str] | None = None,
+    max_depth: int = 3, max_nodes: int = 200,
     db: Session = Depends(get_db),
 ):
     require_project_role(db, user, organization_id, project_id)
     try:
         return traverse_requirement_traceability(
             db, organization_id=organization_id, project_id=project_id,
-            requirement_id=requirement_id, direction=request.direction,
-            relationship_types=request.relationship_types,
-            max_depth=request.max_depth, max_nodes=request.max_nodes,
+            requirement_id=requirement_id, direction=direction,
+            relationship_types=relationship_types or [],
+            max_depth=max_depth, max_nodes=max_nodes,
         )
     except Exception as exc:
         raise _handle_service_error(exc) from exc
