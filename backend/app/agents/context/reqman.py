@@ -93,6 +93,14 @@ class ReqManContextReader(Protocol):
         """Resolve and authorize a requirement, returning one coherent content view."""
         ...
 
+    def read_related_requirement_context(
+        self, *, organization_id: UUID, project_id: UUID, subject: str,
+        requirement_ref: str, direction: str, relationship_types: list[str],
+        limit: int,
+    ) -> tuple[list[ReqManRecord], list[dict[str, Any]]]:
+        """Return bounded, authorized one-hop requirements and relationship evidence."""
+        ...
+
 
 class ReqManContextSource:
     """Maps an authorized Req Man read into the shared Context Manager contract."""
@@ -491,6 +499,10 @@ class ReqManRelatedContextSource:
             )
         if request.query.get("direction", "both") not in {"upstream", "downstream", "both"}:
             raise ReqManContractViolation("Unsupported related-requirement direction")
+        relationship_types = request.query.get("relationship_types", [])
+        if (not isinstance(relationship_types, list)
+                or any(not isinstance(value, str) or not value for value in relationship_types)):
+            raise ReqManContractViolation("Relationship type selection must be a list of non-empty strings")
         try:
             records, relationships = self._reader.read_related_requirement_context(
                 organization_id=authorization.organization_id,
@@ -498,7 +510,7 @@ class ReqManRelatedContextSource:
                 subject=authorization.subject,
                 requirement_ref=request.requirement_id,
                 direction=request.query.get("direction", "both"),
-                relationship_types=request.query.get("relationship_types", []),
+                relationship_types=relationship_types,
                 limit=request.limit,
             )
         except ReqManContextError:
