@@ -160,6 +160,27 @@ The Context Manager applies configured limits for:
 
 Limits are configuration-driven with safe platform defaults. Truncation or relevance filtering must be explicit in snapshot metadata so Agents and reviewers can understand what was omitted. The Context Manager must not silently drop required evidence.
 
+## 10.1 Req Man context provider implementation status
+
+The first authoritative Req Man context integration is implemented for requirement and one-hop related-requirement scopes:
+
+- Requirement scope reads current working content by default and supports exact immutable revision references without fallback.
+- Requirement context includes a bounded set of OPLs originating from that requirement, with OPL identity, question, category, priority, state, responsibility, due date, resolution and version.
+- Related-requirement scope retrieves active direct relationship neighbours only, using the project's registered relationship types and a configured direction (upstream, downstream or both).
+- Related requirement content is read through the same tenant/project membership checks as direct requirement reads. Attached OPL references are included for each returned related requirement.
+- Relationship IDs, direction endpoints, type, registry version and exact revision endpoint references are retained as snapshot provenance.
+- The related provider rejects arbitrary target references, unregistered relationship types, missing project relationship registry, foreign tenant/project data and results above the configured item limit.
+- Task configuration can request `requirement` and `related_requirements` scopes. `project` scope remains unsupported and fails closed.
+- Context snapshots remain immutable and are shared by all Agents for the same requirement work item.
+
+Current bounds/limitations:
+- Related context is one hop, not transitive graph traversal.
+- OPL retrieval is limited to the first 100 originating OPLs per requirement; this limit is fixed in this increment.
+- Related requirements are selected from active relationship edges; no semantic similarity or automatic duplicate inference occurs.
+- The related context provider requires a project relationship registry. If it is not configured, related context fails closed.
+- Agent-triggered child-snapshot expansion is not exposed as a model tool yet; configured scopes are assembled in the initial snapshot.
+- Project-wide context, cross-project context, and project-level analysis remain unimplemented.
+
 ## 10. Security and data handling
 
 - All context retrieval is scoped to the run's organization and project.
