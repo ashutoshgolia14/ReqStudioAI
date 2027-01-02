@@ -11,7 +11,9 @@ from sqlalchemy.orm import Session
 from app.agents.catalogue.models import AgentDefinition, TaskDefinition, WorkflowDefinition
 from app.agents.catalogue.registry import CatalogueRegistry
 from app.agents.context.manager import ContextManager
-from app.agents.context.reqman import ReqManContextSource, SqlAlchemyReqManContextReader
+from app.agents.context.reqman import (
+    ReqManContextSource, ReqManRelatedContextSource, SqlAlchemyReqManContextReader,
+)
 from app.agents.context.models import ContextPolicy, ExecutionAuthorization
 from app.agents.context.store import SqlAlchemyContextSnapshotStore
 from app.agents.execution.engine import AgentExecutionContext, AgentInvoker, DAGOrchestrator
@@ -145,23 +147,29 @@ class ExecutionManager:
                 configured_scopes = policy_cfg.get("scopes", ["requirement"])
                 if (not isinstance(configured_scopes, (list, tuple))
                         or not configured_scopes
-                        or any(scope != "requirement" for scope in configured_scopes)):
+                        or any(scope not in {"requirement", "related_requirements"}
+                               for scope in configured_scopes)):
                     raise ExecutionDefinitionError(
-                        "Increment 2 supports only the 'requirement' context scope; "
-                        "related-requirement and project scopes require authoritative providers"
+                        "Supported Task context scopes are 'requirement' and "
+                        "'related_requirements'; project scope is not implemented"
                     )
                 scopes = tuple(dict.fromkeys(configured_scopes))
                 auth = ExecutionAuthorization(
                     run_id=run.id, organization_id=run.organization_id, project_id=run.project_id,
                     subject=run.requested_by_subject, allowed_scopes=frozenset(scopes),
-                    allowed_source_ids=frozenset({"reqman"}),
+                    allowed_source_ids=frozenset({"reqman", "reqman_related"}),
                 )
                 policy = ContextPolicy(
                     policy_id=policy_cfg.get("policy_id", "reqstudio.context.reqman"),
                     version=policy_cfg.get("version", "1.0.0"),
-                    allowed_scopes=frozenset(scopes), max_items=policy_cfg.get("max_items", 100),
+                    allowed_scopes=frozenset(scopes),
+                    allowed_expansion_scopes=frozenset(
+                        scope for scope in policy_cfg.get("expansion_scopes", [])
+                        if scope in {"related_requirements"}
+                    ),
+                    max_items=policy_cfg.get("max_items", 100),
                     max_payload_bytes=policy_cfg.get("max_payload_bytes", 256000),
-                    max_expansions=0,
+                    max_expansions=policy_cfg.get("max_expansions", 0),
                 )
                 parameters = item_input.get("parameters", {})
                 if not isinstance(parameters, dict):
@@ -169,7 +177,12 @@ class ExecutionManager:
                 # Req Man is the sole authoritative requirement-content source.
                 agent_input = {"requirement_id": requirement_id, "parameters": parameters}
                 cm = ContextManager(
-                    sources={"reqman": ReqManContextSource(SqlAlchemyReqManContextReader(db))},
+                    sources={
+                        "reqman": ReqManContextSource(SqlAlchemyReqManContextReader(db)),
+                        "reqman_related": ReqManRelatedContextSource(
+                            SqlAlchemyReqManContextReader(db)
+                        ),
+                    },
                     store=SqlAlchemyContextSnapshotStore(db),
                 )
                 snapshot = cm.create_requirement_snapshot(
