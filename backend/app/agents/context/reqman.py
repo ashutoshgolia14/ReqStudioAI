@@ -383,8 +383,10 @@ class SqlAlchemyReqManContextReader:
         direction: str, relationship_types: list[str], limit: int,
     ):
         from sqlalchemy import or_, select
-        from app.models import ReqManRequirementRelationship
+        from app.models import ReqManRequirementRelationship, ReqManRelationshipTypeRegistry
     
+        if direction not in {"upstream", "downstream", "both"}:
+            raise ReqManContractViolation("Unsupported related-requirement direction")
         if not 1 <= limit <= 1000:
             raise ReqManContractViolation("Related-requirement limit is outside supported bounds")
         root = self.read_requirement_context(
@@ -402,9 +404,24 @@ class SqlAlchemyReqManContextReader:
                 ReqManRequirementRelationship.target_requirement_id == root_id,
             ),
         )
+        registry = self._db.scalar(select(ReqManRelationshipTypeRegistry).where(
+            ReqManRelationshipTypeRegistry.organization_id == organization_id,
+            ReqManRelationshipTypeRegistry.project_id == project_id,
+        ))
+        if registry is None:
+            raise ReqManContractViolation(
+                "Requirement relationship registry is not configured for related context"
+            )
+        registered_types = {
+            item["key"] for item in (registry.definitions or [])
+            if isinstance(item, dict) and isinstance(item.get("key"), str)
+        }
+        if len(relationship_types) > 50 or len(set(relationship_types)) != len(relationship_types):
+            raise ReqManContractViolation("Relationship type selection is invalid")
+        unknown = set(relationship_types) - registered_types
+        if unknown:
+            raise ReqManContractViolation("Related context requested an unregistered relationship type")
         if relationship_types:
-            if len(relationship_types) > 50 or len(set(relationship_types)) != len(relationship_types):
-                raise ReqManContractViolation("Relationship type selection is invalid")
             query = query.where(
                 ReqManRequirementRelationship.relationship_type.in_(relationship_types)
             )
