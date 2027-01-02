@@ -378,6 +378,63 @@ class OPLUpdate(BaseModel):
     due_at: datetime | None = None
 
 
+class OPLDuplicateNominationCreate(BaseModel):
+    canonical_opl_id: UUID
+    rationale: str = Field(min_length=1, max_length=4000)
+
+    @field_validator("rationale")
+    @classmethod
+    def rationale_not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Duplicate nomination rationale must not be blank")
+        return value.strip()
+
+
+class OPLDuplicateDecisionCreate(BaseModel):
+    rationale: str = Field(min_length=1, max_length=4000)
+
+    @field_validator("rationale")
+    @classmethod
+    def rationale_not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Duplicate decision rationale must not be blank")
+        return value.strip()
+
+
+class OPLDuplicateCandidateOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    organization_id: UUID
+    project_id: UUID
+    candidate_opl_id: UUID
+    canonical_opl_id: UUID
+    status: Literal["Pending", "Confirmed", "Rejected"]
+    rationale: str
+    nominated_by: str
+    candidate_version: int
+    canonical_version: int
+    decided_by: str | None
+    decision_rationale: str | None
+    created_at: datetime
+    decided_at: datetime | None
+
+
+class OPLDuplicateLinkOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    duplicate_opl_id: UUID
+    canonical_opl_id: UUID
+    candidate_id: UUID
+    confirmed_by: str
+    rationale: str
+    duplicate_version_before: int
+    duplicate_version_after: int
+    canonical_version: int
+    created_at: datetime
+
+
 class OPLTransitionCommand(BaseModel):
     rationale: str | None = Field(default=None, max_length=4000)
     resolving_requirement_id: UUID | None = None
