@@ -18,6 +18,22 @@ jobs:
   backend:
     name: Backend tests
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: reqstudio_test
+          POSTGRES_USER: reqstudio
+          POSTGRES_PASSWORD: reqstudio_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U reqstudio -d reqstudio_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      REQSTUDIO_TEST_POSTGRES_URL: postgresql+psycopg://reqstudio:reqstudio_test@localhost:5432/reqstudio_test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -75,11 +91,17 @@ jobs:
         working-directory: frontend
         run: npx playwright install --with-deps chromium
       - name: Build and start application services
-        run: docker compose up --build -d postgres redis keycloak backend frontend
+        run: docker compose up --build -d postgres redis keycloak backend worker frontend
       - name: Wait for backend dependency readiness
         run: timeout 150s bash -c 'until curl --fail --silent http://127.0.0.1:8000/api/v1/health/ready; do sleep 3; done'
       - name: Wait for Keycloak realm import
         run: timeout 180s bash -c 'until curl --fail --silent http://127.0.0.1:8081/realms/reqstudio/.well-known/openid-configuration; do sleep 3; done'
+      - name: Wait for Celery worker readiness
+        run: timeout 90s bash -c 'until docker compose exec -T worker celery -A app.agents.execution.celery_app:celery_app inspect ping --timeout=2 2>/dev/null | grep -q pong; do sleep 3; done'
+      - name: Verify Alembic migration downgrade and upgrade
+        run: |
+          docker compose exec -T backend alembic downgrade 0002_agent_execution
+          docker compose exec -T backend alembic upgrade head
       - name: Wait for frontend
         run: timeout 90s bash -c 'until curl --fail --silent http://127.0.0.1:8080/ >/dev/null; do sleep 3; done'
       - name: Run browser end-to-end tests
